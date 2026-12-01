@@ -26,6 +26,8 @@ locations and :func:`isoslice` for extracting iso-surfaces.
 # limitations under the License.
 # import warnings
 
+import functools
+
 import numpy as np
 import xarray as xr
 
@@ -46,6 +48,7 @@ from .core.interp import (  # noqa
 from .core.interp import (
     isoslice as core_isoslice,
 )
+from .core.parallel import wrap_lazy
 from .core.regrid import (  # noqa
     cellave1d,
     cubic1d,
@@ -284,6 +287,69 @@ def isoslice(da, values, isoval, dim, reverse=False, dask='parallelized', **kwar
     return da_out
 
 
+def _time_first_(func, arr, **kwargs):
+    """Call a function of ``(nt, ..., ny, nx)`` arrays with a block whose last dimensions are those"""
+    return func(np.moveaxis(arr, -3, 0), **kwargs)
+
+
+def apply_xy(func, src_ds, src_dims, dst_dims, dst_sizes, dtype=None, **kwargs):
+    """Apply a horizontal regridding or interpolation function to blocks of data
+
+    Dask arrays are processed lazily, block by block, under the active
+    :class:`~xoa.core.parallel.ParallelControl`, with the horizontal dimensions merged into a
+    single chunk. The result keeps the floating type of the data, float64 for other types, and
+    the order of their dimensions, the destination dimensions replacing the source ones.
+
+    Parameters
+    ----------
+    func: callable
+        Function of a numpy array ``(..., *src_shape)`` that returns ``(..., *dst_shape)``
+    src_ds: xarray.Dataset, xarray.DataArray
+    src_dims, dst_dims: list of str
+        Horizontal dimensions
+    dst_sizes: tuple of int
+        Sizes of the destination dimensions
+    dtype: numpy.dtype, None
+        Type of the result, which defaults to the floating type of the data
+    kwargs: dict
+        Passed to `func`
+    """
+    lazy = bool(src_ds.chunks)
+    if lazy:
+        src_ds = src_ds.chunk({d: -1 for d in src_dims if d in src_ds.dims})
+    das = [src_ds] if isinstance(src_ds, xr.DataArray) else src_ds.data_vars.values()
+    if dtype is None:
+        dtype = num.get_float_dtype(*(da for da in das if set(src_dims) <= set(da.dims)))
+    block = functools.partial(num.call_astype, func, dtype=dtype)
+    out = xr.apply_ufunc(
+        wrap_lazy(block, src_ds),
+        src_ds,
+        input_core_dims=[list(src_dims)],
+        output_core_dims=[list(dst_dims)],
+        exclude_dims=set(src_dims),
+        kwargs=kwargs,
+        vectorize=False,
+        dask="parallelized",
+        keep_attrs=False,
+        on_missing_core_dim="copy",
+        output_dtypes=[dtype],
+        dask_gufunc_kwargs={"output_sizes": dict(zip(dst_dims, dst_sizes))},
+    )
+
+    # The destination dimensions take the place of the source ones, in the order of the input
+    rename = dict(zip(src_dims, dst_dims))
+
+    def order(dims):
+        return [rename.get(d, d) for d in dims if d not in src_dims or d in rename] + [...]
+
+    if isinstance(src_ds, xr.DataArray):
+        return out.transpose(*order(src_ds.dims))
+    for name in out.data_vars:
+        if name in src_ds and set(dst_dims) <= set(out[name].dims):
+            out[name] = out[name].transpose(*order(src_ds[name].dims))
+    return out
+
+
 class xy_interp_methods(misc.IntEnumChoices, metaclass=misc.DefaultEnumMeta):
     """Supported :class:`Interpolator` methods"""
 
@@ -486,7 +552,7 @@ class Interpolator:
             coords.update(extra)
         return obj.assign_coords(coords)
 
-    def interp(self, src_ds, skipna=False, na_thres=1.0):
+    def interp(self, src_ds, skipna=False, na_thres=1.0, dtype=None):
         """Interpolate a source dataset or data array to the destination points
 
         Parameters
@@ -495,6 +561,8 @@ class Interpolator:
             Source data with horizontal dimensions matching the source grid
         skipna: bool
         na_thres: float
+        dtype: numpy.dtype, None
+            Type of the result, which defaults to the floating type of the data
 
         Return
         ------
@@ -505,20 +573,15 @@ class Interpolator:
         if not self.core_interp.has_weights:
             self.compute_weights()
 
-        output_sizes = dict(zip(self._dst_dims, self.core_interp.dst_shape))
-        result = xr.apply_ufunc(
-            lambda arr, **kw: self.core_interp.interp(np.asarray(arr), **kw),
+        result = apply_xy(
+            self.core_interp.interp,
             src_ds,
-            input_core_dims=[list(self.src_grid["dims"])],
-            output_core_dims=[list(self._dst_dims)],
-            exclude_dims=set(self.src_grid["dims"]),
-            kwargs={"skipna": skipna, "na_thres": na_thres},
-            vectorize=False,
-            dask="allowed",
-            keep_attrs=False,
-            on_missing_core_dim="copy",
-            output_dtypes=[np.float64],
-            output_sizes=output_sizes,
+            self.src_grid["dims"],
+            self._dst_dims,
+            self.core_interp.dst_shape,
+            dtype=dtype,
+            skipna=skipna,
+            na_thres=na_thres,
         )
 
         if self.weights_file and not weights.has_group(self.weights_file, self.weights_group):
@@ -526,7 +589,9 @@ class Interpolator:
 
         return self._assign_dst_coords_(result)
 
-    def interp_with_time(self, src_ds, dst_times, skipna=False, na_thres=1.0, time_method=1):
+    def interp_with_time(
+        self, src_ds, dst_times, skipna=False, na_thres=1.0, time_method=1, dtype=None
+    ):
         """Interpolate to scattered (lon, lat, time) locations
 
         Parameters
@@ -540,6 +605,8 @@ class Interpolator:
         na_thres: float
         time_method: int
             Temporal interpolation: 1 for linear
+        dtype: numpy.dtype, None
+            Type of the result, which defaults to the floating type of the data
 
         Return
         ------
@@ -568,20 +635,29 @@ class Interpolator:
         for name, da in src_ds.data_vars.items():
             if time_dim not in da.dims or not set(src_sdims).issubset(da.dims):
                 continue
-            extra_dims = [d for d in da.dims if d != time_dim and d not in src_sdims]
-            ordered = [time_dim] + extra_dims + src_sdims
-            data = np.ascontiguousarray(da.transpose(*ordered).values, dtype=np.float64)
-            result = ci.interp_with_time(
-                data,
-                src_times_f64,
-                dst_times_f64,
-                skipna=skipna,
-                na_thres=na_thres,
-                time_method=time_method,
-            )
-            result_vars[name] = xr.DataArray(
-                result, dims=extra_dims + list(self._dst_dims), attrs=da.attrs
-            )
+            core_dims = [time_dim] + src_sdims
+            if da.chunks:  # the time and horizontal dimensions are single chunks
+                da = da.chunk({d: -1 for d in core_dims})
+            out_dtype = num.get_float_dtype(da) if dtype is None else dtype
+            kernel = functools.partial(_time_first_, ci.interp_with_time)
+            block = functools.partial(num.call_astype, kernel, dtype=out_dtype)
+            result_vars[name] = xr.apply_ufunc(
+                wrap_lazy(block, da),
+                da.drop_vars(list(da.coords)),
+                input_core_dims=[core_dims],
+                output_core_dims=[list(self._dst_dims)],
+                exclude_dims=set(core_dims),
+                kwargs=dict(
+                    src_times=src_times_f64,
+                    dst_times=dst_times_f64,
+                    skipna=skipna,
+                    na_thres=na_thres,
+                    time_method=time_method,
+                ),
+                dask="parallelized",
+                output_dtypes=[out_dtype],
+                dask_gufunc_kwargs={"output_sizes": dict(zip(self._dst_dims, ci.dst_shape))},
+            ).assign_attrs(da.attrs)
 
         extra = None
         if isinstance(dst_times, xr.DataArray) and dst_times.name:

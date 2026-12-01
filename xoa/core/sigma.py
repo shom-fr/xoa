@@ -19,10 +19,18 @@ universal functions (ufuncs) that work efficiently with xarray.apply_ufunc.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 import numba
+import numpy as np
 
 
 @numba.guvectorize(
-    ['void(float64[:], float64, float64, float64[:])'], '(k),(),()->(k)', nopython=True, cache=True
+    [
+        'void(float32[:], float32, float32, float32[:])',
+        'void(float64[:], float64, float64, float64[:])',
+    ],
+    '(k),(),()->(k)',
+    nopython=True,
+    cache=True,
+    target="parallel",
 )
 def atmosphere_sigma_coordinate(sigma, ps, ptop, p):
     """Convert from sigma to pressure in an atmospheric model
@@ -38,15 +46,20 @@ def atmosphere_sigma_coordinate(sigma, ps, ptop, p):
     p : array(k)
         Output pressure array (modified in-place)
     """
+    ps, ptop = np.float64(ps), np.float64(ptop)  # double precision whatever the type
     for k in range(sigma.shape[0]):
         p[k] = ptop + sigma[k] * (ps - ptop)
 
 
 @numba.guvectorize(
-    ['void(float64[:], float64, float64, float64, float64[:])'],
+    [
+        'void(float32[:], float32, float32, float32, float32[:])',
+        'void(float64[:], float64, float64, float64, float64[:])',
+    ],
     '(k),(),(),()->(k)',
     nopython=True,
     cache=True,
+    target="parallel",
 )
 def ocean_sigma_coordinate(sigma, eta, depth, datum, z):
     """Convert from sigma to depth in an ocean model
@@ -64,6 +77,7 @@ def ocean_sigma_coordinate(sigma, eta, depth, datum, z):
     z : array(k)
         Output depth array (modified in-place)
     """
+    eta, depth, datum = np.float64(eta), np.float64(depth), np.float64(datum)
     for k in range(sigma.shape[0]):
         z[k] = eta + sigma[k] * (eta + depth)
         # Refer to the free surface: remove the sea surface height
@@ -71,10 +85,14 @@ def ocean_sigma_coordinate(sigma, eta, depth, datum, z):
 
 
 @numba.guvectorize(
-    ['void(float64[:], float64, float64, float64, float64[:], float64, float64[:])'],
+    [
+        'void(float32[:], float32, float32, float32, float32[:], float32, float32[:])',
+        'void(float64[:], float64, float64, float64, float64[:], float64, float64[:])',
+    ],
     '(k),(),(),(),(k),()->(k)',
     nopython=True,
     cache=True,
+    target="parallel",
 )
 def ocean_s_coordinate(s, eta, depth, depth_c, C, datum, z):
     """Convert from s-coordinate to depth in an ocean model
@@ -96,7 +114,13 @@ def ocean_s_coordinate(s, eta, depth, depth_c, C, datum, z):
     z : array(k)
         Output depth array (modified in-place)
     """
-    # Pre-compute invariants
+    # Pre-compute invariants, in double precision whatever the type
+    eta, depth, depth_c, datum = (
+        np.float64(eta),
+        np.float64(depth),
+        np.float64(depth_c),
+        np.float64(datum),
+    )
     depth_minus_depth_c = depth - depth_c
 
     for k in range(s.shape[0]):
@@ -105,10 +129,14 @@ def ocean_s_coordinate(s, eta, depth, depth_c, C, datum, z):
 
 
 @numba.guvectorize(
-    ['void(float64[:], float64, float64, float64, float64[:], float64, float64[:])'],
+    [
+        'void(float32[:], float32, float32, float32, float32[:], float32, float32[:])',
+        'void(float64[:], float64, float64, float64, float64[:], float64, float64[:])',
+    ],
     '(k),(),(),(),(k),()->(k)',
     nopython=True,
     cache=True,
+    target="parallel",
 )
 def ocean_s_coordinate_g1(s, eta, depth, depth_c, C, datum, z):
     """Convert from s-coordinate (generic form 1) to depth in an ocean model
@@ -130,7 +158,13 @@ def ocean_s_coordinate_g1(s, eta, depth, depth_c, C, datum, z):
     z : array(k)
         Output depth array (modified in-place)
     """
-    # Pre-compute invariants
+    # Pre-compute invariants, in double precision whatever the type
+    eta, depth, depth_c, datum = (
+        np.float64(eta),
+        np.float64(depth),
+        np.float64(depth_c),
+        np.float64(datum),
+    )
     depth_minus_depth_c = depth - depth_c
     inv_depth = 1.0 / depth
 
@@ -141,10 +175,14 @@ def ocean_s_coordinate_g1(s, eta, depth, depth_c, C, datum, z):
 
 
 @numba.guvectorize(
-    ['void(float64[:], float64, float64, float64, float64[:], float64, float64[:])'],
+    [
+        'void(float32[:], float32, float32, float32, float32[:], float32, float32[:])',
+        'void(float64[:], float64, float64, float64, float64[:], float64, float64[:])',
+    ],
     '(k),(),(),(),(k),()->(k)',
     nopython=True,
     cache=True,
+    target="parallel",
 )
 def ocean_s_coordinate_g2(s, eta, depth, depth_c, C, datum, z):
     """Convert from s-coordinate (generic form 2) to depth in an ocean model
@@ -166,7 +204,13 @@ def ocean_s_coordinate_g2(s, eta, depth, depth_c, C, datum, z):
     z : array(k)
         Output depth array (modified in-place)
     """
-    # Pre-compute invariants
+    # Pre-compute invariants, in double precision whatever the type
+    eta, depth, depth_c, datum = (
+        np.float64(eta),
+        np.float64(depth),
+        np.float64(depth_c),
+        np.float64(datum),
+    )
     depth_plus_depth_c = depth + depth_c
     inv_depth_plus_depth_c = 1.0 / depth_plus_depth_c
     depth_plus_eta = depth + eta

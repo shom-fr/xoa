@@ -4,7 +4,7 @@ import xarray as xr
 
 import xoa.tide as xtide
 from xoa.core import tide as ctide
-from xoa.tide.harmonic import _nodal_modulation_
+from xoa.tide.data import nodal_modulation
 
 collect_ignore = ["test_cf.py"]
 
@@ -28,7 +28,7 @@ def make_tide_ssh(seed=0, nodal=True):
     fr = du = None
     if nodal:
         t_sec = TIDE_TIME.astype("d")
-        fr, du = _nodal_modulation_(TIDE_NAMES, t_sec, t_sec[0], 86400.0)[2:]
+        fr, du = nodal_modulation(TIDE_NAMES, t_sec, t_sec[0], 86400.0)[2:]
     h = ctide.predict_ssh(
         np.arange(TIDE_NT) * 3600.0,
         omega,

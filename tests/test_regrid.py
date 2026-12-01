@@ -1551,3 +1551,75 @@ class TestRegridxy:
     def test_invalid_method(self):
         with pytest.raises(ValueError):
             regrid.regridxy(self.da, self.dst, method="nope")
+
+
+class TestRegridderBlocks:
+    """The horizontal regridding of dask arrays is lazy, by blocks, and keeps the type and order"""
+
+    @staticmethod
+    def _setup(method="bilinear", dtype="f4", dims=("time", "depth", "y", "x")):
+        src = TestNDRegridding._make_ds(15, 12, (-5.0, 5.0), (-4.0, 4.0))
+        dst = TestNDRegridding._make_ds(10, 8, (-4.0, 4.0), (-3.0, 3.0))
+        rng = np.random.default_rng(4)
+        sizes = {"time": 4, "depth": 3, "y": 12, "x": 15}
+        da = xr.DataArray(rng.random([sizes[d] for d in dims]).astype(dtype), dims=dims)
+        da = da.assign_coords(lon=src.lon, lat=src.lat)
+        return Regridder(da, dst, method), da
+
+    @pytest.mark.parametrize("method", ["bilinear", "bicubic", "conservative"])
+    def test_lazy_and_same_as_eager(self, method):
+        regridder, da = self._setup(method)
+        out = regridder.regrid(da.chunk(time=1, depth=2))
+        assert out.chunks is not None and out.chunks[0] == (1, 1, 1, 1)
+        assert out.chunks[-2:] == ((8,), (10,))
+        np.testing.assert_array_equal(out.values, regridder.regrid(da).values)
+
+    @pytest.mark.parametrize("dtype", ["f4", "f8"])
+    @pytest.mark.parametrize("chunk", [False, True])
+    def test_floating_type_is_kept(self, dtype, chunk):
+        regridder, da = self._setup(dtype=dtype)
+        out = regridder.regrid(da.chunk(time=2) if chunk else da)
+        assert out.dtype == dtype and out.compute().dtype == dtype
+        ref = regridder.regrid(da.astype("f8"))
+        np.testing.assert_allclose(out, ref, rtol=1e-6)
+
+    def test_dtype_can_be_given(self):
+        regridder, da = self._setup(dtype="f8")
+        assert regridder.regrid(da, dtype="f4").dtype == "f4"
+        assert regridder.regrid(da.chunk(time=2), dtype="f4").compute().dtype == "f4"
+
+    def test_integers_give_float64(self):
+        regridder, da = self._setup()
+        assert regridder.regrid((da * 10).astype("i4")).dtype == "f8"
+
+    @pytest.mark.parametrize("chunk", [False, True])
+    def test_dimensions_keep_the_order_of_the_input(self, chunk):
+        regridder, da = self._setup(dims=("x", "time", "y", "depth"))
+        out = regridder.regrid(da.chunk(time=2) if chunk else da)
+        assert out.dims == ("x", "time", "y", "depth")
+        assert out.shape == (10, 4, 8, 3)
+        std = regridder.regrid(da.transpose("time", "depth", "y", "x"))
+        np.testing.assert_array_equal(out.transpose(*std.dims), std)
+
+    def test_horizontal_chunks_are_merged(self):
+        regridder, da = self._setup()
+        out = regridder.regrid(da.chunk(y=4, x=5))
+        np.testing.assert_array_equal(out.values, regridder.regrid(da).values)
+
+    def test_blocks_run_under_the_parallel_control(self):
+        import numba as nb
+
+        from xoa.core.parallel import ParallelControl
+
+        regridder, da = self._setup()
+        seen = set()
+        orig = regridder.core_regridder.regrid
+
+        def spy(*args, **kwargs):
+            seen.add(nb.get_num_threads())
+            return orig(*args, **kwargs)
+
+        regridder.core_regridder.regrid = spy
+        with ParallelControl(num_workers=2, num_kernels=1, num_threads=1):
+            regridder.regrid(da.chunk(time=1)).compute()
+        assert seen == {1}

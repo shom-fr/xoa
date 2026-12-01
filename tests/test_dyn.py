@@ -704,3 +704,23 @@ class TestVerticalModes:
         assert errors.dims == ("nmodes",)
         assert (np.diff(errors.values) < 0).all()
         assert float(errors[-1]) < 1e-8
+
+
+@pytest.mark.parametrize("dtype", ["f4", "f8"])
+@pytest.mark.parametrize("chunk", [False, True])
+def test_floating_type_is_kept(dtype, chunk):
+    u, v = _rotation()
+    u, v = u.astype(dtype), v.astype(dtype)
+    if chunk:
+        u, v = u.chunk(), v.chunk()
+    outs = [dyn.get_relvort(u, v), *dyn.get_strain(u, v), *dyn.get_geos(u), *dyn.get_cyclogeos(u)]
+    assert {out.dtype for out in outs} == {np.dtype(dtype)}
+    assert {out.compute().dtype for out in outs} == {np.dtype(dtype)}
+
+
+def test_vertical_modes_keep_the_floating_type():
+    n2 = TestVerticalModes().get_profile().astype("f4")
+    vm = dyn.VerticalModes(n2)
+    assert vm.modes.dtype == vm.c.dtype == vm.dz.dtype == "f4"
+    amps = vm.decomp(n2)
+    assert amps.dtype == "f4" and vm.recomp(amps).dtype == "f4"

@@ -758,3 +758,67 @@ class TestInterpxy:
     def test_invalid_method(self):
         with pytest.raises(ValueError):
             interp.interpxy(self.da, *self.args, method="nope")
+
+
+class TestInterpolatorBlocks:
+    """Dask arrays are interpolated lazily, block by block, keeping the type and dimension order"""
+
+    @staticmethod
+    def _setup(dtype="f4", dims=("time", "y", "x")):
+        src_ds = make_src_ds()
+        da = make_da(src_ds)
+        sizes = {"time": 3, "y": da.sizes["y"], "x": da.sizes["x"]}
+        rng = np.random.default_rng(0)
+        da = xr.DataArray(
+            rng.random([sizes[d] for d in dims]).astype(dtype), dims=dims, coords=da.coords
+        )
+        dst_lon = np.linspace(-8.0, -3.0, 10)
+        dst_lat = np.full(10, 43.0)
+        return Interpolator(src_ds, dst_lon, dst_lat), da
+
+    @pytest.mark.parametrize("dims", [("time", "y", "x"), ("x", "time", "y")])
+    def test_lazy_and_same_as_eager(self, dims):
+        interp_, da = self._setup(dims=dims)
+        out = interp_.interp(da.chunk(time=1))
+        assert out.chunks is not None
+        assert out.dims == interp_.interp(da).dims == ("time", *interp_._dst_dims)
+        np.testing.assert_array_equal(out.values, interp_.interp(da).values)
+
+    @pytest.mark.parametrize("dtype", ["f4", "f8"])
+    def test_floating_type_is_kept(self, dtype):
+        interp_, da = self._setup(dtype=dtype)
+        assert interp_.interp(da).dtype == dtype
+        assert interp_.interp(da.chunk(time=1)).compute().dtype == dtype
+        assert interp_.interp((da * 10).astype("i4")).dtype == "f8"
+
+
+class TestInterpolatorWithTimeBlocks:
+    @staticmethod
+    def _setup(dtype="f4"):
+        da, times, dt_ns, nt = make_timed_da()
+        da = da.expand_dims({"depth": 3}, axis=1).copy().astype(dtype)
+        n_pts = 8
+        dst_lon = xr.DataArray(np.linspace(-8.0, -3.0, n_pts), dims=["loc"], name="lon")
+        dst_lat = xr.DataArray(np.full(n_pts, 43.0), dims=["loc"], name="lat")
+        dst_times, _ = _track_times(times, dt_ns, nt, n_pts)
+        return Interpolator(make_src_ds(), dst_lon, dst_lat), da, dst_times
+
+    def test_lazy_and_same_as_eager(self):
+        interp_, da, dst_times = self._setup()
+        out = interp_.interp_with_time(da.chunk(depth=1), dst_times)
+        assert out.chunks is not None and out.dims == ("depth", "loc")
+        np.testing.assert_array_equal(out.values, interp_.interp_with_time(da, dst_times).values)
+
+    @pytest.mark.parametrize("dtype", ["f4", "f8"])
+    @pytest.mark.parametrize("chunk", [False, True])
+    def test_floating_type_is_kept_or_given(self, dtype, chunk):
+        interp_, da, dst_times = self._setup(dtype)
+        da = da.chunk(depth=1) if chunk else da
+        assert interp_.interp_with_time(da, dst_times).compute().dtype == dtype
+        assert interp_.interp_with_time(da, dst_times, dtype="f8").compute().dtype == "f8"
+
+
+def test_dtype_can_be_given_to_interp():
+    interp_, da = TestInterpolatorBlocks._setup("f4")
+    assert interp_.interp(da).dtype == "f4"
+    assert interp_.interp(da, dtype="f8").dtype == "f8"

@@ -26,6 +26,7 @@ from . import exceptions, meta, misc
 from . import geo as xgeo
 from .core import grid as cgrid
 from .core import num as cnum
+from .core.parallel import wrap_lazy
 
 
 def apply_along_dim(
@@ -160,6 +161,8 @@ def map_along_dim(func, da, dim, *coords, out_dim=None, out_size=None, dtype=Non
     dimension get a size of 1 along it.
     Dask arrays are processed with :func:`dask.array.map_blocks`: only the working
     dimension must be a single chunk, and the other chunks are kept.
+    The kernels of the blocks run under the :class:`~xoa.core.parallel.ParallelControl`
+    that is active, or that of the ``parallel`` options.
 
     Parameters
     ----------
@@ -217,7 +220,7 @@ def map_along_dim(func, da, dim, *coords, out_dim=None, out_size=None, dtype=Non
     if out_size is None:
         out_size = next((c.sizes[out_dim] for c in coords if out_dim in c.dims), da.sizes[dim])
     if dtype is None:
-        dtype = da.dtype if np.issubdtype(da.dtype, np.floating) else np.dtype("d")
+        dtype = cnum.get_float_dtype(da)
 
     # Dimensions of the output, with dim as working dimension
     renamed = []
@@ -268,7 +271,7 @@ def map_along_dim(func, da, dim, *coords, out_dim=None, out_size=None, dtype=Non
         ]
         ref_chunks[axis] = (out_size,)
         out = dask.array.map_blocks(
-            func,
+            wrap_lazy(func, *arrays),  # limits the kernels and their threads
             *arrays,
             axis=axis,
             chunks=tuple(ref_chunks),

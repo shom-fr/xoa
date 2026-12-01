@@ -9,6 +9,17 @@ New features
 - The nodal corrections of :mod:`xoa.tide` analyses and predictions follow the time, updated every ``nodal_step`` (one day by default).
 - Compound constituents accept negative multipliers.
 - Add 13 constituents to the default database, like MSf, MU2, NU2, L2 and 2SM2.
+- Add :class:`xoa.core.parallel.ParallelControl` and the ``parallel`` options to set the dask workers, the simultaneous kernels and their numba and BLAS threads: the blocks of :func:`xoa.grid.map_along_dim` run under it. Two workers are used by default, and the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and ``XOA_NUM_THREADS`` environment variables set the options.
+- The tidal analyses of :mod:`xoa.tide`, of sea level and currents, process the points by slabs of 64: up to 9 times less memory and up to 1.8 times faster on large grids.
+- The tidal analyses and predictions keep the floating type of their input, like ``float32``, instead of returning ``float64``.
+- :meth:`xoa.regrid.Regridder.regrid` and :meth:`xoa.interp.Interpolator.interp` are lazy and work block by block on dask arrays, with up to 7 times less memory, and they keep the floating type and the order of the dimensions of its input, or take the new ``dtype`` argument. :meth:`xoa.interp.Interpolator.interp_with_time` is lazy too.
+- The sigma and s-coordinates heights, hence :func:`xoa.sigma.decode_sigma`, are ``float32`` when all their inputs are, computed in double precision in the numba kernels, and so are the mixed layer depths computed from them.
+- The numba kernels of :mod:`xoa.sigma`, :mod:`xoa.dyn` and the vertical modes run in parallel, up to 6 times faster with 8 threads, and their dask blocks run under the parallel control.
+- The diagnostics of :mod:`xoa.dyn`, the vertical modes and the conversions of :mod:`xoa.thermdyn` keep the floating type of their input.
+- Add :func:`xoa.tide.nodal_modulation`, the nodal corrections relative to a reference time, and :func:`xoa.core.time.to_seconds`.
+- The vertical regridding, extrapolation and isoslice kernels read transposed arrays in place, instead of copying them.
+- The horizontal regridding and interpolation kernels work in ``float32`` for ``float32`` data, in double precision internally, with half the memory.
+- The tidal analyses call their kernels once per block, instead of once per point, when the time dimension is the last one.
 
 Bug fixes
 ---------

@@ -35,6 +35,7 @@ dependencies = [
     "numba",
     "pooch",
     "scipy",
+    "threadpoolctl",
     "xarray>=2024.6"
 ]
 

@@ -86,6 +86,30 @@ def test_linear1d():
     np.testing.assert_allclose(varol_true, varol)
 
 
+@pytest.mark.parametrize("func", ["linear1d", "cubic1d"])
+def test_regrid1d_strided_arrays_as_contiguous(func):
+    rng = np.random.default_rng(0)
+    base = rng.random((6, 5, 4, 10))  # (y, x, t, z)
+    zi = np.cumsum(rng.random((6, 5, 4, 10)) + 0.5, axis=-1)
+    zo = np.linspace(1, 8, 7)[:, None, None]
+    args = [a.transpose(2, 3, 0, 1) for a in (base, zi)]  # (t, z, y, x)
+    sliced = [np.ascontiguousarray(a)[..., :4] for a in args]  # axes that cannot be merged
+    ref = getattr(regrid, func)(*(np.ascontiguousarray(a) for a in args), zo, axis=1)
+    for arrs in (args, sliced):
+        out = getattr(regrid, func)(*arrs, zo, axis=1)
+        ref_ = ref[..., :4] if arrs is sliced else ref
+        np.testing.assert_array_equal(out, ref_)
+
+
+def test_extrap1d_strided_array():
+    base = np.random.default_rng(0).random((6, 5, 10))
+    base[..., :2] = np.nan
+    arr = base.transpose(1, 2, 0)  # (x, z, y)
+    out = regrid.extrap1d(arr, "bottom", axis=1)
+    np.testing.assert_array_equal(out, regrid.extrap1d(np.ascontiguousarray(arr), "bottom", axis=1))
+    assert not np.isnan(out).any()
+
+
 def test_cubic1d():
     # Get data
     xxi, yyi, vari, xxo, yyo, eshapes = get_regrid1d_data()
@@ -1297,3 +1321,16 @@ class TestConservativeDateline:
             np.ones(src["lon"].shape)
         )
         np.testing.assert_allclose(out, 1.0)
+
+
+def test_conservative_regrid_keeps_float32():
+    src = create_regular_grid(5, 4, (-2.0, 2.0), (-1.5, 1.5))
+    dst = create_regular_grid(3, 3, (-1.0, 1.0), (-1.0, 1.0))
+    data = np.sin(src['lat']) * np.cos(src['lon'])
+    data[0, 0] = np.nan
+    regridder = XYRegridder(src, dst, method='conservative')
+    data32 = data.astype("f4")
+    out64 = regridder.regrid(data32.astype("f8"), skipna=True)
+    out32 = regridder.regrid(data32, skipna=True)
+    assert out64.dtype == "f8" and out32.dtype == "f4"
+    np.testing.assert_array_equal(out32, out64.astype("f4"))

@@ -37,6 +37,8 @@ from . import misc as xmisc
 from . import stats as xstats
 from .core import dyn as cdyn
 from .core import modes as cmodes
+from .core import num as cnum
+from .core.parallel import wrap_lazy
 
 SEA_LEVEL_VARIANTS = xmisc.Choices(
     {
@@ -385,7 +387,7 @@ def _apply_kinematics_(func, nout, u, v, dx, dy, z, names, long_names, units):
         in_dims = [out_dims] * 2 + in_dims[2:] + [out_dims]
         args.append(z)
     res = xr.apply_ufunc(
-        func,
+        wrap_lazy(func, *args),
         *args,
         join="override",
         input_core_dims=in_dims,
@@ -398,7 +400,8 @@ def _apply_kinematics_(func, nout, u, v, dx, dy, z, names, long_names, units):
         res = (res,)
     out = []
     for da, name, long_name, unit in zip(res, names, long_names, units):
-        out.append(xcoords.set_name_attrs(da.transpose(*u.dims), u, name, long_name, unit))
+        da = da.transpose(*u.dims).astype(cnum.get_float_dtype(u, v), copy=False)
+        out.append(xcoords.set_name_attrs(da, u, name, long_name, unit))
     return out[0] if nout == 1 else tuple(out)
 
 
@@ -629,7 +632,7 @@ def get_geos(ssh, dx=None, dy=None):
     corio = get_coriolis(lat)
     core_dims = [ydim, xdim]
     ug, vg = xr.apply_ufunc(
-        cdyn.geos,
+        wrap_lazy(cdyn.geos, ssh, dx, dy, corio),
         ssh,
         dx,
         dy,
@@ -649,7 +652,8 @@ def get_geos(ssh, dx=None, dy=None):
         ("ugeos", "vgeos"),
         ("Zonal geostrophic current", "Meridional geostrophic current"),
     ):
-        out.append(xcoords.set_name_attrs(da.transpose(*ssh.dims), ssh, name, long_name, "m s-1"))
+        da = da.transpose(*ssh.dims).astype(cnum.get_float_dtype(ssh), copy=False)
+        out.append(xcoords.set_name_attrs(da, ssh, name, long_name, "m s-1"))
     return tuple(out)
 
 
@@ -735,7 +739,7 @@ def get_cyclogeos(
     corio = get_coriolis(xgrid.get_lonlat_2d(ssh)[1])
     core_dims = [ydim, xdim]
     uc, vc = xr.apply_ufunc(
-        cdyn.cyclogeos,
+        wrap_lazy(cdyn.cyclogeos, ug, vg, dx, dy, corio),
         ug,
         vg,
         dx,
@@ -764,7 +768,8 @@ def get_cyclogeos(
         ("ucgeos", "vcgeos"),
         ("Zonal cyclogeostrophic current", "Meridional cyclogeostrophic current"),
     ):
-        out.append(xcoords.set_name_attrs(da.transpose(*ssh.dims), ssh, name, long_name, "m s-1"))
+        da = da.transpose(*ssh.dims).astype(cnum.get_float_dtype(ssh), copy=False)
+        out.append(xcoords.set_name_attrs(da, ssh, name, long_name, "m s-1"))
     return tuple(out)
 
 
@@ -932,7 +937,7 @@ class VerticalModes:
             zmin, zmax = sorted(self.zrange)
 
         modes, c, dz = xr.apply_ufunc(
-            cmodes.vertical_modes,
+            wrap_lazy(cmodes.vertical_modes, n2, z),
             n2,
             z,
             input_core_dims=[[zdim], [zdim]],
@@ -956,7 +961,7 @@ class VerticalModes:
         )
         out = []
         for da, name, long_name, units in specs:
-            da = _mode_dims_(da, n2)
+            da = _mode_dims_(da, n2).astype(cnum.get_float_dtype(n2), copy=False)
             if "mode" in da.dims:
                 da = da.assign_coords(mode=np.arange(nmodes))
             out.append(xcoords.set_name_attrs(da, n2, name, long_name, units))
@@ -1005,7 +1010,7 @@ class VerticalModes:
         """
         modes = self.modes if nmodes is None else self.modes.isel(mode=slice(0, nmodes))
         amps = xr.apply_ufunc(
-            cmodes.project,
+            wrap_lazy(cmodes.project, da, modes, self.dz),
             da,
             modes,
             self.dz,
@@ -1019,6 +1024,7 @@ class VerticalModes:
                 "allow_rechunk": True,
             },
         )
+        amps = amps.astype(cnum.get_float_dtype(da, modes), copy=False)
         amps = amps.assign_coords(mode=modes.mode.values)
         amps = _mode_dims_(amps, da)
         amps = xcoords.copy_coord_attrs(amps, da)
@@ -1061,7 +1067,7 @@ class VerticalModes:
             amps = amps.where(amps.mode.isin(wanted), 0.0)
         basis = self.modes.sel(mode=available)
         rec = xr.apply_ufunc(
-            cmodes.reconstruct,
+            wrap_lazy(cmodes.reconstruct, amps, basis),
             amps,
             basis,
             input_core_dims=[["mode"], ["mode", self.zdim]],
@@ -1071,7 +1077,7 @@ class VerticalModes:
             output_dtypes=[float],
             dask_gufunc_kwargs={"allow_rechunk": True},
         )
-        rec = _mode_dims_(rec, self.n2)
+        rec = _mode_dims_(rec, self.n2).astype(cnum.get_float_dtype(amps, basis), copy=False)
         rec = xcoords.copy_coord_attrs(rec, amps)
         rec.name = "recomp"
         rec.attrs = {

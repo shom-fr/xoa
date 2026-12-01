@@ -17,6 +17,7 @@ from . import grid as xgrid
 from . import meta as xmeta
 from . import misc as xmisc
 from . import regrid as xregrid
+from .core import num as cnum
 from .core import thermdyn as cthermdyn
 
 # def _get_array_(ds, func, variants, variant, errors, name):
@@ -426,7 +427,7 @@ def convert_sal(sal, to="asal", sal_kind=None, z=None, lat=None, lon=None):
         dask="parallelized",
         output_dtypes=[float],
     )
-    return _format_(out, sal, to)
+    return _format_(out.astype(cnum.get_float_dtype(sal), copy=False), sal, to)
 
 
 @_format_doc_(TEMP_KINDS)
@@ -483,7 +484,7 @@ def convert_temp(
         dask="parallelized",
         output_dtypes=[float],
     )
-    return _format_(out, temp, to)
+    return _format_(out.astype(cnum.get_float_dtype(temp, sal), copy=False), temp, to)
 
 
 MLD_METHODS = xmisc.Choices(

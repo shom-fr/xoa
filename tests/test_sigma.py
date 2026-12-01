@@ -257,3 +257,30 @@ def test_decode_sigma_horizontal_location_with_rho_levels():
     ds["zeta_u"], ds["h_u"], ds["hc_u"] = ds.zeta, ds.h, ds.hc
     ds_out = sigma.decode_sigma(ds, hlocs=["u"])
     assert "z_u" in ds_out.coords and "z_urho" not in ds_out.coords
+
+
+@pytest.mark.parametrize("chunk", [False, True])
+def test_sigma_heights_are_float32_only_if_all_inputs_are(chunk):
+    nz, ny = 4, 5
+    sig = xr.DataArray(np.linspace(-1, 0, nz, dtype="f4"), dims="sig")
+    ssh = xr.DataArray(np.zeros((2, ny), "f4"), dims=("nt", "ny"))
+    bathy = xr.DataArray(150 * np.ones(ny, "f4"), dims="ny")
+    hc = 10.0 + bathy * 0
+    if chunk:
+        ssh = ssh.chunk(nt=1)
+
+    def get(sig, ssh, bathy, hc):
+        return [
+            sigma.ocean_sigma_coordinate(sig, ssh, bathy),
+            sigma.ocean_s_coordinate(sig, ssh, bathy, hc, 7.0, 2.0),
+            sigma.ocean_s_coordinate_g1(sig, ssh, bathy, hc, 7.0, 2.0),
+            sigma.ocean_s_coordinate_g2(sig, ssh, bathy, hc, 7.0, 2.0),
+        ]
+
+    for z32, z64 in zip(get(sig, ssh, bathy, hc), get(sig.astype("d"), ssh, bathy, hc)):
+        assert z32.dtype == "f4" and z32.compute().dtype == "f4"
+        assert z64.dtype == "f8"  # one input in double precision
+        np.testing.assert_allclose(z32, z64, rtol=1e-6, atol=1e-5)
+    ps = xr.DataArray(np.full(3, 1e5, "f4"), dims="x")
+    assert sigma.atmosphere_sigma_coordinate(sig, ps, 100.0).dtype == "f4"
+    assert sigma.atmosphere_sigma_coordinate(sig.astype("d"), ps, 100.0).dtype == "f8"

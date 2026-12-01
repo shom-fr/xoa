@@ -27,7 +27,9 @@ import xarray as xr
 
 from . import coords as xcoords
 from . import exceptions, meta, misc
+from .core import num as cnum
 from .core import sigma as core_sigma
+from .core.parallel import wrap_lazy
 
 # %% Constants
 
@@ -62,10 +64,10 @@ _ocean_s_g2_ = core_sigma.ocean_s_coordinate_g2
 # %% Wrapper
 
 
-def _check_ref_(ref):
+def _check_ref_(ref, dtype=float):
     if ref not in ("datum", "surface"):
         raise exceptions.XoaSigmaError(f'Invalid ref: {ref}. Must be "datum" or "surface"')
-    return float(ref == "datum")
+    return np.dtype(dtype).type(ref == "datum")
 
 
 def _format_z_(z, sig, ref):
@@ -90,16 +92,16 @@ def _apply_ocean_s_(func, sig, ssh, bathy, hc, thetas, thetab, cs, cs_type, dask
         raise exceptions.XoaSigmaError("Incompatible dimensions between bathy and hc")
 
     # Call core routine
-    datum = _check_ref_(ref)
+    dtype = cnum.get_float_dtype(sig, ssh, bathy, hc, cs)
     zdim = sig.dims[0]
     depth = xr.apply_ufunc(
-        func,
+        wrap_lazy(func, sig, ssh, bathy, hc, cs),
         sig,
         ssh,
         bathy,
-        hc,
+        cnum.cast_scalar(hc, dtype),
         cs,
-        datum,
+        _check_ref_(ref, dtype),
         input_core_dims=[[zdim], [], [], [], [zdim], []],
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
@@ -107,7 +109,7 @@ def _apply_ocean_s_(func, sig, ssh, bathy, hc, thetas, thetab, cs, cs_type, dask
         dask_gufunc_kwargs={"output_sizes": {zdim: sig.shape[0]}},
     )
 
-    return _format_z_(depth, sig, ref)
+    return _format_z_(depth.astype(dtype, copy=False), sig, ref)
 
 
 # %% High level routines
@@ -152,12 +154,13 @@ def atmosphere_sigma_coordinate(sig, ps, ptop, dask="parallelized", cache=None):
         exceptions.xoa_warn("The `cache` parameter is currently not used.")
 
     # Call core routine
+    dtype = cnum.get_float_dtype(sig, ps, ptop)
     zdim = sig.dims[0]
     p = xr.apply_ufunc(
-        _atmosphere_sigma_,
+        wrap_lazy(_atmosphere_sigma_, sig, ps, ptop),
         sig,
         ps,
-        ptop,
+        cnum.cast_scalar(ptop, dtype),
         input_core_dims=[[zdim], [], []],
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
@@ -167,7 +170,10 @@ def atmosphere_sigma_coordinate(sig, ps, ptop, dask="parallelized", cache=None):
 
     # Format
     return meta.get_meta_specs(sig).format_data_var(
-        p, "plev", format_coords=False, rename_dims=False
+        p.astype(dtype, copy=False),
+        "plev",
+        format_coords=False,
+        rename_dims=False,
     )
 
 
@@ -217,13 +223,14 @@ def ocean_sigma_coordinate(sig, ssh, bathy, dask="parallelized", cache=None, ref
         raise exceptions.XoaSigmaError("Incompatible dimensions between bathy and ssh")
 
     # Call core routine
+    dtype = cnum.get_float_dtype(sig, ssh, bathy)
     zdim = sig.dims[0]
     depth = xr.apply_ufunc(
-        _ocean_sigma_,
+        wrap_lazy(_ocean_sigma_, sig, ssh, bathy),
         sig,
         ssh,
         bathy,
-        _check_ref_(ref),
+        _check_ref_(ref, dtype),
         input_core_dims=[[zdim], [], [], []],
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
@@ -231,7 +238,7 @@ def ocean_sigma_coordinate(sig, ssh, bathy, dask="parallelized", cache=None, ref
         dask_gufunc_kwargs={"output_sizes": {zdim: sig.shape[0]}},
     )
 
-    return _format_z_(depth, sig, ref)
+    return _format_z_(depth.astype(dtype, copy=False), sig, ref)
 
 
 def get_cs(sig, thetas, thetab, cs_type=None):
@@ -274,6 +281,7 @@ def get_cs(sig, thetas, thetab, cs_type=None):
     s, a, b = sig, thetas, thetab
     cs = np.sinh(s * a) * (1 - b) / np.sinh(a)
     cs = cs + b * (np.tanh(a * (s + 0.5)) / (2 * np.tanh(0.5 * a)) - 0.5)
+    cs = cs.astype(cnum.get_float_dtype(sig, thetas, thetab))
     if hasattr(cs, "coords"):
         cs.name = None
         cs = meta.get_meta_specs(sig).format_data_var(

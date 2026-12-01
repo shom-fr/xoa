@@ -33,7 +33,7 @@ from .core.num import CsrMatrix
 from .core.regrid import XYRegridder as CoreXYRegridder
 
 # Backward compat
-from .interp import grid2loc, isoslice  # noqa
+from .interp import apply_xy, grid2loc, isoslice  # noqa
 
 # %% 1D
 
@@ -592,7 +592,7 @@ class Regridder:
             cr._nb_wdata = ds["wdata"].values.astype(np.float64, copy=False)
             cr.weights = CsrMatrix(cr._nb_indptr, cr._nb_indices, cr._nb_wdata, (n_dst, n_src))
 
-    def regrid(self, src_ds, dst_time=None, skipna=False, na_thres=1.0):
+    def regrid(self, src_ds, dst_time=None, skipna=False, na_thres=1.0, dtype=None):
         """Regrid a dataset or data array horizontally, and optionally in time
 
         Parameters
@@ -607,25 +607,28 @@ class Regridder:
             Skip NaN values
         na_thres: float
             Threshold for NaN handling
+        dtype: numpy.dtype, None
+            Type of the result, which defaults to the floating type of the data
 
         Return
         ------
         xarray.Dataset, xarray.DataArray
             Regridded data. Dimensions other than the horizontal ones are preserved.
         """
-        # Horizontal
-        ds_xy = xr.apply_ufunc(
-            lambda arr, **kw: self.core_regridder.regrid(np.asarray(arr), **kw),
+        # Horizontal, block by block when the data are chunked
+        if (
+            src_ds.chunks and not self.core_regridder.has_weights
+        ):  # not from the threads of the blocks
+            self.core_regridder.compute_weights()
+        ds_xy = apply_xy(
+            self.core_regridder.regrid,
             src_ds,
-            input_core_dims=[self.src_grid["dims"]],
-            output_core_dims=[self.dst_grid["dims"]],
-            exclude_dims=set(self.src_grid["dims"]),
-            kwargs={"skipna": skipna, "na_thres": na_thres},
-            vectorize=False,
-            dask="allowed",
-            keep_attrs=False,
-            on_missing_core_dim="copy",
-            output_dtypes=[np.float64],
+            self.src_grid["dims"],
+            self.dst_grid["dims"],
+            self.dst_grid["lon"].shape,
+            dtype=dtype,
+            skipna=skipna,
+            na_thres=na_thres,
         )
         for getter in xcoords.get_lat, xcoords.get_lon:
             coord = getter(self.ds_dst_grid)
