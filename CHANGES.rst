@@ -20,6 +20,7 @@ New features
 - The vertical regridding, extrapolation and isoslice kernels read transposed arrays in place, instead of copying them.
 - The horizontal regridding and interpolation kernels work in ``float32`` for ``float32`` data, in double precision internally, with half the memory.
 - The tidal analyses call their kernels once per block, instead of once per point, when the time dimension is the last one.
+- Add :mod:`xoa.parallel` with :func:`xoa.parallel.apply_ufunc_ctl`, the only way to call :func:`xarray.apply_ufunc` in xoa, which runs the blocks under the parallel control, and :func:`xoa.parallel.apply_along_dims`, which applies a function to the last axes of the blocks of an array or dataset.
 
 Bug fixes
 ---------

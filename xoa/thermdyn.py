@@ -19,6 +19,7 @@ from . import misc as xmisc
 from . import regrid as xregrid
 from .core import num as cnum
 from .core import thermdyn as cthermdyn
+from .parallel import apply_ufunc_ctl
 
 # def _get_array_(ds, func, variants, variant, errors, name):
 #     if not variant:
@@ -416,7 +417,7 @@ def convert_sal(sal, to="asal", sal_kind=None, z=None, lat=None, lon=None):
     if to == sal_kind:
         return _format_(sal.copy(), sal, to)
     z, lat, lon = _get_zlatlon_(sal, z, lat, lon)
-    out = xr.apply_ufunc(
+    out = apply_ufunc_ctl(
         cthermdyn.convert_sal,
         sal,
         z,
@@ -424,7 +425,6 @@ def convert_sal(sal, to="asal", sal_kind=None, z=None, lat=None, lon=None):
         lon,
         kwargs={"kind": sal_kind, "to": to},
         join="override",
-        dask="parallelized",
         output_dtypes=[float],
     )
     return _format_(out.astype(cnum.get_float_dtype(sal), copy=False), sal, to)
@@ -472,7 +472,7 @@ def convert_temp(
         raise exceptions.XoaThermdynError("The salinity is needed to convert the temperature")
     sal_kind = _get_sal_kind_(sal, sal_kind)
     z, lat, lon = _get_zlatlon_(temp, z, lat, lon)
-    out = xr.apply_ufunc(
+    out = apply_ufunc_ctl(
         cthermdyn.convert_temp,
         temp,
         sal,
@@ -481,7 +481,6 @@ def convert_temp(
         lon,
         kwargs={"kind": temp_kind, "to": to, "sal_kind": sal_kind},
         join="override",
-        dask="parallelized",
         output_dtypes=[float],
     )
     return _format_(out.astype(cnum.get_float_dtype(temp, sal), copy=False), temp, to)

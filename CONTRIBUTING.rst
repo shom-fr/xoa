@@ -32,13 +32,15 @@ set by the ``parallel`` options or by a ``with ParallelControl(...)`` context, s
 :ref:`indepth.performance`.
 
 - Apply a kernel along a dimension with :func:`xoa.grid.map_along_dim`, which keeps the dimension in
-  place and wraps the kernel of dask blocks, and the horizontal ones with :func:`xoa.interp.apply_xy`.
-  When you must call :func:`xarray.apply_ufunc` yourself with a parallel kernel, give it
-  ``xoa.core.parallel.wrap_lazy(func, *arrays)``: without the wrapper, every dask worker would run
-  its kernel with all the cpus. The wrapper does nothing on numpy arrays, which keep all the threads.
-  ``tests/test_core_parallel.py`` fails when ``apply_ufunc`` or ``map_blocks`` gets a function that
-  is not wrapped, except in the modules that only call serial functions, listed in the test.
-- The working dimensions of a block are never chunked: merge their chunks, and chunk the other ones.
+  place, and a kernel to the blocks of data arrays or datasets with
+  :func:`xoa.parallel.apply_ufunc_ctl`, or :func:`xoa.parallel.apply_along_dims` when the function
+  works on the last axes of a block. Never call :func:`xarray.apply_ufunc` yourself: they run
+  the kernel of dask blocks under the control, since every dask worker would otherwise run it with
+  all the cpus, and do nothing on numpy arrays, which keep all the threads. Only
+  ``dask.array.map_blocks`` is called directly, with ``xoa.core.parallel.wrap_lazy(func, *arrays)``.
+  ``tests/test_core_parallel.py`` fails otherwise.
+- The working dimensions of a block are never chunked: they are merged by these functions, with a
+  warning that tells to chunk the other ones.
 - Give ``output_dtypes`` for dask arrays, and ``output_sizes`` (in ``dask_gufunc_kwargs``)
   for new dimensions. Library functions take no thread or worker argument.
 - Do not allocate temporaries of the size of a block in a kernel: process the points by slabs that

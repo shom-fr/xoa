@@ -23,13 +23,12 @@ This follows the CF conventions for
 import re
 
 import numpy as np
-import xarray as xr
 
 from . import coords as xcoords
 from . import exceptions, meta, misc
 from .core import num as cnum
 from .core import sigma as core_sigma
-from .core.parallel import wrap_lazy
+from .parallel import apply_ufunc_ctl
 
 # %% Constants
 
@@ -94,8 +93,8 @@ def _apply_ocean_s_(func, sig, ssh, bathy, hc, thetas, thetab, cs, cs_type, dask
     # Call core routine
     dtype = cnum.get_float_dtype(sig, ssh, bathy, hc, cs)
     zdim = sig.dims[0]
-    depth = xr.apply_ufunc(
-        wrap_lazy(func, sig, ssh, bathy, hc, cs),
+    depth = apply_ufunc_ctl(
+        func,
         sig,
         ssh,
         bathy,
@@ -106,6 +105,7 @@ def _apply_ocean_s_(func, sig, ssh, bathy, hc, thetas, thetab, cs, cs_type, dask
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
         dask=dask,
+        output_dtypes=[dtype],
         dask_gufunc_kwargs={"output_sizes": {zdim: sig.shape[0]}},
     )
 
@@ -156,8 +156,8 @@ def atmosphere_sigma_coordinate(sig, ps, ptop, dask="parallelized", cache=None):
     # Call core routine
     dtype = cnum.get_float_dtype(sig, ps, ptop)
     zdim = sig.dims[0]
-    p = xr.apply_ufunc(
-        wrap_lazy(_atmosphere_sigma_, sig, ps, ptop),
+    p = apply_ufunc_ctl(
+        _atmosphere_sigma_,
         sig,
         ps,
         cnum.cast_scalar(ptop, dtype),
@@ -165,6 +165,7 @@ def atmosphere_sigma_coordinate(sig, ps, ptop, dask="parallelized", cache=None):
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
         dask=dask,
+        output_dtypes=[dtype],
         dask_gufunc_kwargs={"output_sizes": {zdim: sig.shape[0]}},
     )
 
@@ -225,8 +226,8 @@ def ocean_sigma_coordinate(sig, ssh, bathy, dask="parallelized", cache=None, ref
     # Call core routine
     dtype = cnum.get_float_dtype(sig, ssh, bathy)
     zdim = sig.dims[0]
-    depth = xr.apply_ufunc(
-        wrap_lazy(_ocean_sigma_, sig, ssh, bathy),
+    depth = apply_ufunc_ctl(
+        _ocean_sigma_,
         sig,
         ssh,
         bathy,
@@ -235,6 +236,7 @@ def ocean_sigma_coordinate(sig, ssh, bathy, dask="parallelized", cache=None, ref
         output_core_dims=[[zdim]],
         exclude_dims={zdim},
         dask=dask,
+        output_dtypes=[dtype],
         dask_gufunc_kwargs={"output_sizes": {zdim: sig.shape[0]}},
     )
 

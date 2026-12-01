@@ -33,7 +33,8 @@ from .core.num import CsrMatrix
 from .core.regrid import XYRegridder as CoreXYRegridder
 
 # Backward compat
-from .interp import apply_xy, grid2loc, isoslice  # noqa
+from .interp import grid2loc, isoslice  # noqa
+from .parallel import apply_along_dims
 
 # %% 1D
 
@@ -620,7 +621,7 @@ class Regridder:
             src_ds.chunks and not self.core_regridder.has_weights
         ):  # not from the threads of the blocks
             self.core_regridder.compute_weights()
-        ds_xy = apply_xy(
+        ds_xy = apply_along_dims(
             self.core_regridder.regrid,
             src_ds,
             self.src_grid["dims"],

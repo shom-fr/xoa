@@ -137,25 +137,28 @@ def test_parallel_gufuncs_run_under_the_control():
     np.testing.assert_allclose(out, sigma.ocean_sigma_coordinate(sig, ssh.compute(), bathy))
 
 
-#: Modules that call serial functions (gsw) through apply_ufunc: they need no control
-GUARD_EXEMPT = {"thermdyn.py"}
-
-
 def _call_name(node):
     func = node.func
     return func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
 
 
-def test_dask_blocks_are_wrapped_with_the_control():
-    """The block functions of apply_ufunc and map_blocks go through wrap_lazy"""
+def test_dask_blocks_are_run_under_the_control():
+    """Only xoa.parallel calls apply_ufunc, and map_blocks gets a function from wrap_lazy"""
     root = Path(xoa.__file__).parent
     offenders = []
     for path in sorted(root.rglob("*.py")):
-        if path.parent == root and path.name in GUARD_EXEMPT:
-            continue
         for node in ast.walk(ast.parse(path.read_text())):
-            if isinstance(node, ast.Call) and _call_name(node) in ("apply_ufunc", "map_blocks"):
+            if not isinstance(node, ast.Call):
+                continue
+            name = _call_name(node)
+            where = f"{path.relative_to(root)}:{node.lineno}"
+            if name == "apply_ufunc" and path != root / "parallel.py":
+                offenders.append(where)
+            elif name == "map_blocks":
                 first = node.args[0] if node.args else None
                 if not (isinstance(first, ast.Call) and _call_name(first) == "wrap_lazy"):
-                    offenders.append(f"{path.relative_to(root)}:{node.lineno}")
-    assert not offenders, f"pass the function through xoa.core.parallel.wrap_lazy: {offenders}"
+                    offenders.append(where)
+    assert not offenders, (
+        "use xoa.parallel.apply_ufunc_ctl instead of apply_ufunc, and "
+        f"xoa.core.parallel.wrap_lazy with map_blocks: {offenders}"
+    )

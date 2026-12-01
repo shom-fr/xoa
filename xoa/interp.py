@@ -48,7 +48,6 @@ from .core.interp import (  # noqa
 from .core.interp import (
     isoslice as core_isoslice,
 )
-from .core.parallel import wrap_lazy
 from .core.regrid import (  # noqa
     cellave1d,
     cubic1d,
@@ -57,6 +56,7 @@ from .core.regrid import (  # noqa
     linear1d,
     nearest1d,
 )
+from .parallel import apply_along_dims, apply_ufunc_ctl
 
 # warnings.warn("The 'xoa.interp' module is deprecated in favour of the 'xoa.core.interp' module")
 
@@ -292,64 +292,6 @@ def _time_first_(func, arr, **kwargs):
     return func(np.moveaxis(arr, -3, 0), **kwargs)
 
 
-def apply_xy(func, src_ds, src_dims, dst_dims, dst_sizes, dtype=None, **kwargs):
-    """Apply a horizontal regridding or interpolation function to blocks of data
-
-    Dask arrays are processed lazily, block by block, under the active
-    :class:`~xoa.core.parallel.ParallelControl`, with the horizontal dimensions merged into a
-    single chunk. The result keeps the floating type of the data, float64 for other types, and
-    the order of their dimensions, the destination dimensions replacing the source ones.
-
-    Parameters
-    ----------
-    func: callable
-        Function of a numpy array ``(..., *src_shape)`` that returns ``(..., *dst_shape)``
-    src_ds: xarray.Dataset, xarray.DataArray
-    src_dims, dst_dims: list of str
-        Horizontal dimensions
-    dst_sizes: tuple of int
-        Sizes of the destination dimensions
-    dtype: numpy.dtype, None
-        Type of the result, which defaults to the floating type of the data
-    kwargs: dict
-        Passed to `func`
-    """
-    lazy = bool(src_ds.chunks)
-    if lazy:
-        src_ds = src_ds.chunk({d: -1 for d in src_dims if d in src_ds.dims})
-    das = [src_ds] if isinstance(src_ds, xr.DataArray) else src_ds.data_vars.values()
-    if dtype is None:
-        dtype = num.get_float_dtype(*(da for da in das if set(src_dims) <= set(da.dims)))
-    block = functools.partial(num.call_astype, func, dtype=dtype)
-    out = xr.apply_ufunc(
-        wrap_lazy(block, src_ds),
-        src_ds,
-        input_core_dims=[list(src_dims)],
-        output_core_dims=[list(dst_dims)],
-        exclude_dims=set(src_dims),
-        kwargs=kwargs,
-        vectorize=False,
-        dask="parallelized",
-        keep_attrs=False,
-        on_missing_core_dim="copy",
-        output_dtypes=[dtype],
-        dask_gufunc_kwargs={"output_sizes": dict(zip(dst_dims, dst_sizes))},
-    )
-
-    # The destination dimensions take the place of the source ones, in the order of the input
-    rename = dict(zip(src_dims, dst_dims))
-
-    def order(dims):
-        return [rename.get(d, d) for d in dims if d not in src_dims or d in rename] + [...]
-
-    if isinstance(src_ds, xr.DataArray):
-        return out.transpose(*order(src_ds.dims))
-    for name in out.data_vars:
-        if name in src_ds and set(dst_dims) <= set(out[name].dims):
-            out[name] = out[name].transpose(*order(src_ds[name].dims))
-    return out
-
-
 class xy_interp_methods(misc.IntEnumChoices, metaclass=misc.DefaultEnumMeta):
     """Supported :class:`Interpolator` methods"""
 
@@ -573,7 +515,7 @@ class Interpolator:
         if not self.core_interp.has_weights:
             self.compute_weights()
 
-        result = apply_xy(
+        result = apply_along_dims(
             self.core_interp.interp,
             src_ds,
             self.src_grid["dims"],
@@ -641,8 +583,8 @@ class Interpolator:
             out_dtype = num.get_float_dtype(da) if dtype is None else dtype
             kernel = functools.partial(_time_first_, ci.interp_with_time)
             block = functools.partial(num.call_astype, kernel, dtype=out_dtype)
-            result_vars[name] = xr.apply_ufunc(
-                wrap_lazy(block, da),
+            result_vars[name] = apply_ufunc_ctl(
+                block,
                 da.drop_vars(list(da.coords)),
                 input_core_dims=[core_dims],
                 output_core_dims=[list(self._dst_dims)],
@@ -654,7 +596,6 @@ class Interpolator:
                     na_thres=na_thres,
                     time_method=time_method,
                 ),
-                dask="parallelized",
                 output_dtypes=[out_dtype],
                 dask_gufunc_kwargs={"output_sizes": dict(zip(self._dst_dims, ci.dst_shape))},
             ).assign_attrs(da.attrs)
