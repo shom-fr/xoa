@@ -22,6 +22,7 @@ New features
 - The tidal analyses call their kernels once per block, instead of once per point.
 - Add :mod:`xoa.parallel` with :func:`xoa.parallel.apply_ufunc_ctl`, the only way to call :func:`xarray.apply_ufunc` in xoa, which runs the blocks under the parallel control, and :func:`xoa.parallel.apply_along_dims`, which applies a function to the last axes of the blocks of an array or dataset.
 - Add :func:`xoa.parallel.add_parallel_arguments` and :func:`xoa.parallel.get_control_from_args` to set the parallelism with ``--num-workers``, ``--num-kernels`` and ``--num-threads`` command line options.
+- Add a diagram of the parallel paths, from the functions to the kernels, to the performance guide.
 
 Bug fixes
 ---------

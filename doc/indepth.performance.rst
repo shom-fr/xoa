@@ -330,3 +330,19 @@ The horizontal regridding of a ``(16, 50, 502, 502)`` ``float32`` array of 800 M
       - 6.9 s, 1.4 GB
 
 With the dimensions in another order, like ``(y, x, time, z)``, the blocks are 6 to 8 % slower.
+
+Appendix: the paths of a computation
+====================================
+
+.. figure:: _static/parallel-paths.png
+    :width: 100%
+    :alt: From the public functions to the block kernels through the parallel control
+
+    Every function goes through :func:`xarray.apply_ufunc` and the parallel control, with one of
+    three entry points. The kernel always receives a numpy block whose working dimensions
+    are the last axes.
+
+The entry point is chosen as explained in :mod:`xoa.parallel`. Choose
+:func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the
+dimensions, :func:`xoa.parallel.apply_along_dims` for one or several working dimensions and a
+single array, and :func:`xoa.parallel.apply_ufunc_ctl` for anything else.

@@ -366,14 +366,107 @@ def gen_dask_threads(outfile):
             for k in range(4):
                 ax.add_patch(
                     Polygon(
-                        [(1.4 * i + 0.22 * (k - 2) + 0.02 + dx, 0.1 + dy) for dx, dy in
-                         ((0, 0), (0.18, 0), (0.18, 0.3), (0, 0.3))],
+                        [
+                            (1.4 * i + 0.22 * (k - 2) + 0.02 + dx, 0.1 + dy)
+                            for dx, dy in ((0, 0), (0.18, 0), (0.18, 0.3), (0, 0.3))
+                        ],
                         facecolor="#cde9f5",
                         edgecolor="#1f3a5f",
                         lw=0.8,
                     )
                 )
     ax.text(4.2, 0.25, "blocks waiting", ha="center", va="center", fontsize=9, style="italic")
+
+    fig.tight_layout()
+    fig.savefig(outfile, dpi=110)
+    plt.close(fig)
+
+
+def gen_parallel_paths(outfile):
+    """Figure of the paths from the public functions to the kernels, through the control"""
+    fig, ax = plt.subplots(figsize=(13, 6.8))
+    ax.set(xlim=(0, 10.2), ylim=(0, 5.2))
+    ax.axis("off")
+
+    def box(x, y, w, h, text, color, size=11, bold=False):
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, y),
+                w,
+                h,
+                boxstyle="round,pad=0,rounding_size=0.08",
+                facecolor=color,
+                edgecolor="#1f3a5f",
+                lw=0.8,
+            )
+        )
+        ax.text(
+            x + w / 2,
+            y + h / 2,
+            text,
+            ha="center",
+            va="center",
+            fontsize=size,
+            fontweight="bold" if bold else "normal",
+        )
+
+    def arrow(x0, x1, y):
+        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color="#1f3a5f"))
+
+    for x, label in (
+        (1.2, "You call"),
+        (3.9, "Entry point"),
+        (6.35, "Control"),
+        (8.9, "Block kernel"),
+    ):
+        ax.text(x, 5.05, label, ha="center", fontsize=13, style="italic")
+
+    rows = [
+        (
+            "regrid1d, extrap1d, isoslice,\ninterp1d, n2",
+            "xoa.grid.map_along_dim",
+            "axis-generic kernel\n(axis=-1, any rank)",
+        ),
+        (
+            "tide analysis, prediction,\ndiagnostics",
+            "xoa.grid.map_along_dim\n+ xoa.core.num.map_last_axis",
+            "kernel with the working\naxis first (tide, signal)",
+        ),
+        (
+            "horizontal regrid2d, interp",
+            "xoa.parallel.apply_along_dims",
+            "kernel on the flattened\nhorizontal dimensions",
+        ),
+        (
+            "dyn, sigma, thermdyn",
+            "xoa.parallel.apply_ufunc_ctl",
+            "gufunc, core dims last",
+        ),
+    ]
+    for i, (pub, entry, kern) in enumerate(rows):
+        y = 3.95 - 1.25 * i
+        box(0.0, y, 2.4, 0.9, pub, "#f3f3f3")
+        box(2.75, y, 2.3, 0.9, entry, "#5ac2e7", size=10.5, bold=True)
+        box(7.7, y, 2.4, 0.9, kern, "#cde9f5")
+        arrow(2.4, 2.75, y + 0.45)
+        arrow(5.05, 5.45, y + 0.45)
+        arrow(7.25, 7.7, y + 0.45)
+    box(
+        5.45,
+        0.3,
+        1.8,
+        4.55,
+        "xarray.apply_ufunc\n\ncore dims last,\nthe other dims\nare the blocks\n\nunder\nParallelControl:\n\nnum_workers\nnum_kernels\nnum_threads\n\n(dask scheduler\nthreads)",
+        "#fde9c9",
+        size=10.5,
+    )
+    ax.text(
+        0.0,
+        0.0,
+        "map_along_dim and apply_along_dims call apply_ufunc_ctl.",
+        fontsize=10.5,
+        style="italic",
+    )
 
     fig.tight_layout()
     fig.savefig(outfile, dpi=110)
@@ -387,6 +480,7 @@ def genfigs(app):
     gen_method_stencils(os.path.join(gendir, "method-stencils.png"))
     gen_chunks(os.path.join(gendir, "chunks.png"))
     gen_dask_threads(os.path.join(gendir, "dask-threads.png"))
+    gen_parallel_paths(os.path.join(gendir, "parallel-paths.png"))
 
 
 def setup(app):
@@ -400,3 +494,4 @@ if __name__ == "__main__":
     gen_method_stencils(os.path.join(outdir, "method-stencils.png"))
     gen_chunks(os.path.join(outdir, "chunks.png"))
     gen_dask_threads(os.path.join(outdir, "dask-threads.png"))
+    gen_parallel_paths(os.path.join(outdir, "parallel-paths.png"))
