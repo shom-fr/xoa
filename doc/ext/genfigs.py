@@ -383,67 +383,135 @@ def gen_dask_threads(outfile):
 
 
 def gen_parallel_paths(outfile):
-    """Figure of the dimensions of a field, of the block and of the kernel layout, by task"""
-    fig, ax = plt.subplots(figsize=(14, 6.4))
-    ax.set(xlim=(0, 14), ylim=(0, 6.4))
+    """Figure of the paths from the public functions to the kernels, with the dimensions"""
+    fig, ax = plt.subplots(figsize=(16, 8.6))
+    ax.set(xlim=(0, 16), ylim=(0, 8.6))
     ax.axis("off")
     blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
 
-    def chips(x, y, dims, core):
-        for i, dim in enumerate(dims):
+    def chips(x, y, labels, core=()):
+        for label in labels:
+            w = 0.3 + 0.14 * len(label)
             ax.add_patch(
                 FancyBboxPatch(
-                    (x + 0.62 * i, y),
-                    0.5,
-                    0.5,
-                    boxstyle="round,pad=0,rounding_size=0.06",
-                    facecolor=orange if dim in core else blue,
+                    (x, y),
+                    w,
+                    0.38,
+                    boxstyle="round,pad=0,rounding_size=0.05",
+                    facecolor=orange if label in core else blue,
                     edgecolor=edge,
-                    lw=0.8,
+                    lw=0.7,
                 )
             )
-            ax.text(x + 0.62 * i + 0.25, y + 0.25, dim, ha="center", va="center", fontsize=14)
+            ax.text(x + w / 2, y + 0.19, label, ha="center", va="center", fontsize=9)
+            x += w + 0.08
 
     def arrow(x0, x1, y):
-        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color=edge))
+        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color=edge, lw=0.8))
 
-    heads = ((3.9, "Field"), (6.9, "Block of apply_ufunc_ctl"), (10.1, "Kernel reads"))
-    for x, label in heads:
-        ax.text(x, 6.05, label, ha="center", fontsize=13, style="italic")
-    ax.text(13.9, 6.05, "Entry point", ha="right", fontsize=13, style="italic")
+    for x, label in (
+        (0.0, "You call"),
+        (4.6, "Entry point"),
+        (7.4, "Field"),
+        (10.2, "Block"),
+        (13.0, "Kernel reads"),
+    ):
+        ax.text(x, 8.3, label, fontsize=12, style="italic")
 
+    vert = ("m", "z", "1")  # blocks have z last: (outer, z, inner=1)
     rows = [
-        ("Vertical regridding,\nisoslice, N2", "z", "axis=-1: (outer, z, inner)", "map_along_dim"),
+        ("regrid1d, extrap1d", "core.regrid.<method>1d", "map_along_dim", "tzyx", "z", "z", vert),
+        ("isoslice", "core.isoslice", "map_along_dim", "tzyx", "z", "z", vert),
+        ("get_n2", "core.thermdyn.n2_at_levels", "map_along_dim", "tzyx", "z", "z", vert),
         (
-            "Tidal analysis",
+            "tide analysis, prediction, diagnostics",
+            "core.tide.*",
+            "map_along_dim + map_last_axis",
+            "tzyx",
             "t",
-            "working axis first: (t, points), copy",
-            "map_along_dim\n+ map_last_axis",
+            "t",
+            ("t", "n"),
         ),
-        ("Horizontal regridding", "yx", "flattened: (..., y*x)", "apply_along_dims"),
-        ("Vorticity, geostrophy", "yx", "gufunc: (..., y, x)", "apply_ufunc_ctl"),
-        ("Vertical modes", "z", "gufunc: (..., z)", "apply_ufunc_ctl"),
+        (
+            "regrid2d, interp (2D)",
+            "Regridder.regrid, Interpolator.interp",
+            "apply_along_dims",
+            "tzyx",
+            "yx",
+            "yx",
+            ("...", "y", "x"),
+        ),
+        (
+            "interp with time",
+            "Interpolator.interp_with_time",
+            "apply_ufunc_ctl + moveaxis",
+            "tzyx",
+            "tyx",
+            "tyx",
+            ("t", "...", "y", "x"),
+        ),
+        (
+            "sigma levels",
+            "core.sigma.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "z",
+            "z",
+            ("...", "z"),
+        ),
+        (
+            "vorticity, divergence, geostrophy",
+            "core.dyn.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "yx",
+            "yx",
+            ("...", "y", "x"),
+        ),
+        (
+            "vertical modes",
+            "core.modes.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "z",
+            "z",
+            ("...", "z"),
+        ),
     ]
-    for i, (task, core, kernel, entry) in enumerate(rows):
-        y = 5.0 - 0.95 * i
-        loop = [d for d in "tzyx" if d not in core]
-        ax.text(0.0, y + 0.25, task, va="center", fontsize=12)
-        chips(2.6, y, "tzyx", core)
-        arrow(5.15, 5.6, y + 0.25)
-        chips(5.75, y, loop + list(core), core)
-        ax.plot([5.75 + 0.62 * len(loop) - 0.06] * 2, [y - 0.08, y + 0.58], color=edge, lw=1)
-        arrow(8.4, 8.8, y + 0.25)
-        ax.text(8.9, y + 0.25, kernel, va="center", fontsize=11, family="monospace")
-        ax.text(13.9, y + 0.25, entry, va="center", ha="right", fontsize=11, family="monospace")
+    for i, (call, kernel, entry, field, core, _core2, view) in enumerate(rows):
+        y = 7.5 - 0.8 * i
+        ax.text(0.0, y + 0.3, call, fontsize=11, va="center")
+        ax.text(
+            0.0,
+            y + 0.02,
+            "  " + kernel,
+            fontsize=8.5,
+            va="center",
+            color="#555555",
+            family="monospace",
+        )
+        ax.text(4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace")
+        dims = list(field)
+        chips(7.4, y, dims, core)
+        loop = [d for d in dims if d not in core]
+        block = loop + list(core)
+        arrow(9.65, 10.05, y + 0.19)
+        chips(10.2, y, block, core)
+        arrow(12.45, 12.85, y + 0.19)
+        chips(13.0, y, view, set(view) & set("tzyx"))
     ax.text(
         0.0,
+        0.55,
+        "Orange: the working dimensions, moved last by xarray into a block (a transposed view). "
+        "m: all the other points flattened.",
+        fontsize=10,
+    )
+    ax.text(
         0.0,
-        "The working dimensions (orange) are moved last by xarray; "
-        "a block is a transposed view, copied when the kernel needs it contiguous.\n"
-        "All the entry points call apply_ufunc_ctl, under ParallelControl "
+        0.15,
+        "Every entry point runs the blocks through apply_ufunc_ctl, under ParallelControl "
         "(num_workers, num_kernels, num_threads).",
-        fontsize=10.5,
-        va="bottom",
+        fontsize=10,
     )
     fig.tight_layout()
     fig.savefig(outfile, dpi=110)
