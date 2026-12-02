@@ -415,8 +415,8 @@ def gen_parallel_paths(outfile):
 
     for x, label in (
         (1.2, "You call"),
-        (3.9, "Entry point"),
-        (6.35, "Control"),
+        (3.9, "Helper"),
+        (6.35, "Always"),
         (8.9, "Block kernel"),
     ):
         ax.text(x, 5.05, label, ha="center", fontsize=13, style="italic")
@@ -439,31 +439,34 @@ def gen_parallel_paths(outfile):
         ),
         (
             "dyn, sigma, thermdyn",
-            "xoa.parallel.apply_ufunc_ctl",
+            None,
             "gufunc, core dims last",
         ),
     ]
     for i, (pub, entry, kern) in enumerate(rows):
         y = 3.95 - 1.25 * i
         box(0.0, y, 2.4, 0.9, pub, "#f3f3f3")
-        box(2.75, y, 2.3, 0.9, entry, "#5ac2e7", size=10.5, bold=True)
+        if entry:
+            box(2.75, y, 2.3, 0.9, entry, "#5ac2e7", size=10.5, bold=True)
+            arrow(2.4, 2.75, y + 0.45)
+            arrow(5.05, 5.45, y + 0.45)
+        else:
+            arrow(2.4, 5.45, y + 0.45)
         box(7.7, y, 2.4, 0.9, kern, "#cde9f5")
-        arrow(2.4, 2.75, y + 0.45)
-        arrow(5.05, 5.45, y + 0.45)
         arrow(7.25, 7.7, y + 0.45)
     box(
         5.45,
         0.3,
         1.8,
         4.55,
-        "xarray.apply_ufunc\n\ncore dims last,\nthe other dims\nare the blocks\n\nunder\nParallelControl:\n\nnum_workers\nnum_kernels\nnum_threads\n\n(dask scheduler\nthreads)",
+        "xoa.parallel.\napply_ufunc_ctl\n\nxarray.apply_ufunc:\ncore dims last,\nthe other dims\nare the blocks\n\nunder\nParallelControl:\n\nnum_workers\nnum_kernels\nnum_threads\n\n(dask scheduler\nthreads)",
         "#fde9c9",
         size=10.5,
     )
     ax.text(
         0.0,
         0.0,
-        "map_along_dim and apply_along_dims call apply_ufunc_ctl.",
+        "The helpers call apply_ufunc_ctl; the diagnostics of dyn, sigma and thermdyn call it directly.",
         fontsize=10.5,
         style="italic",
     )

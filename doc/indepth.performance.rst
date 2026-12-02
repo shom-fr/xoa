@@ -338,11 +338,12 @@ Appendix: the paths of a computation
     :width: 100%
     :alt: From the public functions to the block kernels through the parallel control
 
-    Every function goes through :func:`xarray.apply_ufunc` and the parallel control, with one of
-    three entry points. The kernel always receives a numpy block whose working dimensions
+    Every function goes through :func:`xoa.parallel.apply_ufunc_ctl`, either directly or through
+    the helpers :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`, which
+    are built on it. The kernel always receives a numpy block whose working dimensions
     are the last axes.
 
-The entry point is chosen as explained in :mod:`xoa.parallel`. Choose
+The entry is chosen as explained in :mod:`xoa.parallel`. Use
 :func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the
 dimensions, :func:`xoa.parallel.apply_along_dims` for one or several working dimensions and a
 single array, and :func:`xoa.parallel.apply_ufunc_ctl` for anything else.
