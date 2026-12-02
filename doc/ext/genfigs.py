@@ -497,13 +497,22 @@ def gen_parallel_paths(outfile):
         block = loop + list(core)
         arrow(9.65, 10.05, y + 0.19)
         chips(10.2, y, block, core)
-        arrow(12.45, 12.85, y + 0.19)
+        if i < 3:  # the kernel adapter copies the transposed block
+            ax.annotate(
+                "",
+                (12.85, y + 0.19),
+                (12.45, y + 0.19),
+                arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
+            )
+            ax.text(12.65, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
+        else:
+            arrow(12.45, 12.85, y + 0.19)
         chips(13.0, y, view, set(view) & set("tzyx"))
     ax.text(
         0.0,
         0.55,
-        "Orange: the working dimensions, moved last by xarray into a block (a transposed view). "
-        "m: all the other points flattened.",
+        "Orange: working dimensions, moved last by xarray into a block (a transposed view). "
+        "m: the other points flattened. Red arrow: a copy of the block, because z is not last in memory.",
         fontsize=10,
     )
     ax.text(
@@ -518,6 +527,100 @@ def gen_parallel_paths(outfile):
     plt.close(fig)
 
 
+def gen_parallel_stack(outfile):
+    """Figure of the layers between the public functions and the kernels"""
+    fig, ax = plt.subplots(figsize=(12, 6.2))
+    ax.set(xlim=(0, 12), ylim=(0, 6.2))
+    ax.axis("off")
+    edge = "#1f3a5f"
+
+    def box(x, y, w, h, title, text, color):
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, y),
+                w,
+                h,
+                boxstyle="round,pad=0,rounding_size=0.08",
+                facecolor=color,
+                edgecolor=edge,
+                lw=0.8,
+            )
+        )
+        ax.text(
+            x + w / 2,
+            y + h - 0.22,
+            title,
+            ha="center",
+            va="center",
+            fontsize=11,
+            family="monospace",
+            fontweight="bold",
+        )
+        if text:
+            ax.text(x + w / 2, y + h / 2 - 0.12, text, ha="center", va="center", fontsize=9.5)
+
+    def arrow(x, y0, y1):
+        ax.annotate("", (x, y1), (x, y0), arrowprops=dict(arrowstyle="->", color=edge))
+
+    box(
+        0.0,
+        5.1,
+        12,
+        0.9,
+        "public functions",
+        "regrid1d  isoslice  get_n2  tide  |  regrid2d  interp  |  sigma  dyn  modes  thermdyn",
+        "#f3f3f3",
+    )
+    box(
+        0.0,
+        3.6,
+        5.8,
+        1.1,
+        "map_along_dim",
+        "one working dimension, coordinates with some dims:\nequal-rank blocks, kernel(..., axis=-1), dtype",
+        "#cde9f5",
+    )
+    box(
+        6.2,
+        3.6,
+        5.8,
+        1.1,
+        "apply_along_dims",
+        "one array or dataset, one or several working dims:\nkernel(block), dtype",
+        "#cde9f5",
+    )
+    for x in (2.9, 9.1):
+        arrow(x, 5.1, 4.7)
+    arrow(2.9, 3.6, 3.15)
+    arrow(9.1, 3.6, 3.15)
+    arrow(6.0, 5.1, 3.15)
+    ax.text(6.15, 4.85, "directly: sigma, dyn, modes, thermdyn", fontsize=9, style="italic")
+    box(
+        0.0,
+        2.2,
+        12,
+        0.95,
+        "apply_ufunc_ctl",
+        "ParallelControl: num_workers, num_kernels, num_threads",
+        "#fde9c9",
+    )
+    arrow(6.0, 2.2, 1.85)
+    box(
+        0.0,
+        0.9,
+        12,
+        0.95,
+        "xarray.apply_ufunc",
+        "working dimensions moved last; one numpy block per chunk of the other dimensions",
+        "#e9e4f5",
+    )
+    arrow(6.0, 0.9, 0.55)
+    ax.text(6.0, 0.28, "numpy block  ->  kernel", ha="center", fontsize=11, family="monospace")
+    fig.tight_layout()
+    fig.savefig(outfile, dpi=110)
+    plt.close(fig)
+
+
 def genfigs(app):
     """Generate the figures during the documentation compilation"""
     gendir = os.path.join(app.env.srcdir, "_static")
@@ -525,6 +628,7 @@ def genfigs(app):
     gen_method_stencils(os.path.join(gendir, "method-stencils.png"))
     gen_chunks(os.path.join(gendir, "chunks.png"))
     gen_dask_threads(os.path.join(gendir, "dask-threads.png"))
+    gen_parallel_stack(os.path.join(gendir, "parallel-stack.png"))
     gen_parallel_paths(os.path.join(gendir, "parallel-paths.png"))
 
 
@@ -539,4 +643,5 @@ if __name__ == "__main__":
     gen_method_stencils(os.path.join(outdir, "method-stencils.png"))
     gen_chunks(os.path.join(outdir, "chunks.png"))
     gen_dask_threads(os.path.join(outdir, "dask-threads.png"))
+    gen_parallel_stack(os.path.join(outdir, "parallel-stack.png"))
     gen_parallel_paths(os.path.join(outdir, "parallel-paths.png"))

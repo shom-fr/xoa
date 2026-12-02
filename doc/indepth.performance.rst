@@ -334,6 +334,14 @@ With the dimensions in another order, like ``(y, x, time, z)``, the blocks are 6
 Appendix: the paths of a computation
 ====================================
 
+.. figure:: _static/parallel-stack.png
+    :width: 80%
+    :alt: The layers between the public functions and the kernels
+
+    The layers: :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`
+    are built on :func:`xoa.parallel.apply_ufunc_ctl`, which runs the blocks of
+    :func:`xarray.apply_ufunc` under the parallel control.
+
 .. figure:: _static/parallel-paths.png
     :width: 100%
     :alt: From the public functions to the block kernels through the parallel control
@@ -342,7 +350,8 @@ Appendix: the paths of a computation
     are moved last by xarray to make the block, and the kernel reads the block along them:
     the regridding kernels along the last axis, the tidal ones through
     :func:`xoa.core.num.map_last_axis` with the time first. Every entry point runs the
-    blocks through :func:`xoa.parallel.apply_ufunc_ctl`.
+    blocks through :func:`xoa.parallel.apply_ufunc_ctl`. A red arrow is a copy of the block:
+    the vertical kernels copy it when ``z`` is not the last axis in memory, as in ``(t, z, y, x)``.
 
 The entry is chosen as explained in :mod:`xoa.parallel`. Use
 :func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the
