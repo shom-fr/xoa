@@ -239,13 +239,23 @@ def map_along_dim(func, da, dim, *coords, out_dim=None, out_size=None, dtype=Non
         )
     out_dims = tuple(extra) + tuple(out_dim if d == dim else d for d in da.dims)
 
+    # xarray puts the other dimensions in the order they appear in the arrays, which may differ from
+    # that of the output, like for the depth of a data array and the temperature of a coordinate:
+    # the blocks are viewed in the order of the output, so that they stay contiguous
+    loop_dims = []
+    for arr, core in zip(arrays, core_dims):
+        loop_dims.extend(d for d in arr.dims if d not in core and d not in loop_dims)
+    out_loop = [d for d in out_dims if d != out_dim]
+    perm = [loop_dims.index(d) for d in out_loop] + [len(loop_dims)]
+    inverse = np.argsort(perm)
+
     def block(*blocks, **kw):
         # All the arrays get the same number of axes, with a size of 1 for the missing dimensions,
         # and the working dimension last
         blocks = [b if core else b[..., None] for b, core in zip(blocks, core_dims)]
-        ndim = max(b.ndim for b in blocks)
-        blocks = [b.reshape((1,) * (ndim - b.ndim) + b.shape) for b in blocks]
-        return np.asarray(func(*blocks, axis=-1, **kw)).astype(dtype, copy=False)
+        blocks = [b.reshape((1,) * (len(perm) - b.ndim) + b.shape).transpose(perm) for b in blocks]
+        out = np.asarray(func(*blocks, axis=-1, **kw)).astype(dtype, copy=False)
+        return out.transpose(inverse)
 
     # The variables have no coordinates to align, which are those of the data array
     out = apply_ufunc_ctl(

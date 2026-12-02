@@ -254,12 +254,14 @@ def broadcast_along_axis(*arrays, axis=-1):
     sizes may differ, like the input data, input coordinates and output coordinates
     of an interpolation. Each array is then viewed with :func:`view_along_axis`
     as ``(mouter, n, minner)``, where ``mouter`` and ``minner`` are either 1 or the
-    broadcasted sizes ``nouter`` and ``ninner``. Numba kernels can then loop on
+    broadcasted sizes ``nouter`` and ``ninner``, except that ``mouter`` is the product of the
+    last axes before `axis` for an array that misses only the first ones, like a depth of
+    ``(y, x, z)`` for data of ``(t, y, x, z)``. Numba kernels can then loop on
     ``nouter * ninner`` columns and index the arrays with modulos.
 
     The arrays are not copied when the axes before `axis` can be merged with their strides
-    and are either all broadcasted or not at all, and the same for the axes after `axis`,
-    which is the case of C-contiguous and of transposed arrays.
+    and are either all broadcasted, not at all, or only the first ones, and the same for the
+    axes after `axis`, which is the case of C-contiguous and of transposed arrays.
     They are broadcasted with a copy otherwise.
 
     Parameters
@@ -304,14 +306,20 @@ def broadcast_along_axis(*arrays, axis=-1):
     inner = np.broadcast_shapes(*(arr.shape[axis + 1 :] for arr in arrays))
     views = []
     for arr in arrays:
-        shape = arr.shape
-        if shape[:axis] != outer and np.prod(shape[:axis]) != 1:
-            shape = outer + shape[axis:]
-        if shape[axis + 1 :] != inner and np.prod(shape[axis + 1 :]) != 1:
-            shape = shape[: axis + 1] + inner
+        shape, ax = arr.shape, axis
+        before = shape[:axis]
+        if before != outer and np.prod(before) != 1:
+            lead = next(i for i, size in enumerate(before) if size != 1)
+            if outer[lead:] == before[lead:]:  # broadcasted along the first axes only: no copy
+                arr = arr.reshape(before[lead:] + shape[axis:])
+                shape, ax = arr.shape, axis - lead
+            else:
+                shape = outer + shape[axis:]
+        if shape[ax + 1 :] != inner and np.prod(shape[ax + 1 :]) != 1:
+            shape = shape[: ax + 1] + inner
         if shape != arr.shape:  # partly broadcasted
             arr = np.broadcast_to(arr, shape)
-        views.append(view_along_axis(arr, axis))
+        views.append(view_along_axis(arr, ax))
     return views, outer, inner
 
 

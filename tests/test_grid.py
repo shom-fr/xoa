@@ -427,6 +427,21 @@ def test_map_along_dim_dtype(in_dtype, dtype, expected, use_dask):
     assert out.compute().dtype == expected
 
 
+def test_map_along_dim_blocks_in_the_order_of_the_output():
+    # The data array lacks a dimension of the coordinate: the blocks are contiguous, not strided
+    da = xr.DataArray(np.ones((3, 4, 5)), dims=("y", "x", "z"))
+    values = xr.DataArray(np.ones((2, 3, 4, 5)), dims=("t", "y", "x", "z"))
+    seen = []
+
+    def func(data, values, axis):
+        seen.append((data.flags.c_contiguous, values.flags.c_contiguous, data.shape, values.shape))
+        return data * values
+
+    out = grid.map_along_dim(func, da, "z", values)
+    assert out.dims == ("t", "y", "x", "z")
+    assert seen == [(True, True, (1, 3, 4, 5), (2, 3, 4, 5))]
+
+
 def test_map_along_dim_coord_named_as_dim():
     # An output coordinate along "level" that is also named like the working dimension
     da = xr.DataArray(np.ones((4, 2)), dims=("depth", "member"))
