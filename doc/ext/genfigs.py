@@ -383,94 +383,69 @@ def gen_dask_threads(outfile):
 
 
 def gen_parallel_paths(outfile):
-    """Figure of the paths from the public functions to the kernels, through the control"""
-    fig, ax = plt.subplots(figsize=(13, 6.8))
-    ax.set(xlim=(0, 10.2), ylim=(0, 5.2))
+    """Figure of the dimensions of a field, and of the block seen by the kernel, by task"""
+    fig, ax = plt.subplots(figsize=(12, 4.8))
+    ax.set(xlim=(0, 12), ylim=(0, 4.8))
     ax.axis("off")
+    blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
 
-    def box(x, y, w, h, text, color, size=11, bold=False):
-        ax.add_patch(
-            FancyBboxPatch(
-                (x, y),
-                w,
-                h,
-                boxstyle="round,pad=0,rounding_size=0.08",
-                facecolor=color,
-                edgecolor="#1f3a5f",
-                lw=0.8,
+    def chips(x, y, dims, core):
+        for i, dim in enumerate(dims):
+            ax.add_patch(
+                FancyBboxPatch(
+                    (x + 0.62 * i, y),
+                    0.5,
+                    0.5,
+                    boxstyle="round,pad=0,rounding_size=0.06",
+                    facecolor=orange if dim in core else blue,
+                    edgecolor=edge,
+                    lw=0.8,
+                )
             )
-        )
-        ax.text(
-            x + w / 2,
-            y + h / 2,
-            text,
-            ha="center",
-            va="center",
-            fontsize=size,
-            fontweight="bold" if bold else "normal",
-        )
+            ax.text(x + 0.62 * i + 0.25, y + 0.25, dim, ha="center", va="center", fontsize=14)
 
-    def arrow(x0, x1, y):
-        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color="#1f3a5f"))
-
-    for x, label in (
-        (1.2, "You call"),
-        (3.9, "Helper"),
-        (6.35, "Always"),
-        (8.9, "Block kernel"),
-    ):
-        ax.text(x, 5.05, label, ha="center", fontsize=13, style="italic")
+    ax.text(3.7, 4.55, "Field", ha="center", fontsize=13, style="italic")
+    ax.text(7.1, 4.55, "Block seen by the kernel", ha="center", fontsize=13, style="italic")
+    ax.text(10.6, 4.55, "Entry point", ha="center", fontsize=13, style="italic")
 
     rows = [
-        (
-            "regrid1d, extrap1d, isoslice,\ninterp1d, n2",
-            "xoa.grid.map_along_dim",
-            "axis-generic kernel\n(axis=-1, any rank)",
-        ),
-        (
-            "tide analysis, prediction,\ndiagnostics",
-            "xoa.grid.map_along_dim\n+ xoa.core.num.map_last_axis",
-            "kernel with the working\naxis first (tide, signal)",
-        ),
-        (
-            "horizontal regrid2d, interp",
-            "xoa.parallel.apply_along_dims",
-            "kernel on the flattened\nhorizontal dimensions",
-        ),
-        (
-            "dyn, sigma, thermdyn",
-            None,
-            "gufunc, core dims last",
-        ),
+        ("Vertical regridding,\nisoslice", "tzyx", "z", "map_along_dim"),
+        ("Tidal analysis", "tzyx", "t", "map_along_dim"),
+        ("Horizontal regridding", "tzyx", "yx", "apply_along_dims"),
+        ("Dynamical diagnostics", "tzyx", "z", "apply_ufunc_ctl"),
     ]
-    for i, (pub, entry, kern) in enumerate(rows):
-        y = 3.95 - 1.25 * i
-        box(0.0, y, 2.4, 0.9, pub, "#f3f3f3")
-        if entry:
-            box(2.75, y, 2.3, 0.9, entry, "#5ac2e7", size=10.5, bold=True)
-            arrow(2.4, 2.75, y + 0.45)
-            arrow(5.05, 5.45, y + 0.45)
-        else:
-            arrow(2.4, 5.45, y + 0.45)
-        box(7.7, y, 2.4, 0.9, kern, "#cde9f5")
-        arrow(7.25, 7.7, y + 0.45)
-    box(
-        5.45,
-        0.3,
-        1.8,
-        4.55,
-        "xoa.parallel.\napply_ufunc_ctl\n\nxarray.apply_ufunc:\ncore dims last,\nthe other dims\nare the blocks\n\nunder\nParallelControl:\n\nnum_workers\nnum_kernels\nnum_threads\n\n(dask scheduler\nthreads)",
-        "#fde9c9",
-        size=10.5,
+    for i, (task, dims, core, entry) in enumerate(rows):
+        y = 3.75 - 1.05 * i
+        ax.text(0.0, y + 0.25, task, va="center", fontsize=12)
+        chips(2.6, y, dims, core)
+        ax.annotate(
+            "", (5.55, y + 0.25), (5.0, y + 0.25), arrowprops=dict(arrowstyle="->", color=edge)
+        )
+        loop = [d for d in dims if d not in core]
+        chips(5.75, y, loop + list(core), core)
+        ax.plot([5.75 + 0.62 * len(loop) - 0.06] * 2, [y - 0.08, y + 0.58], color=edge, lw=1)
+        ax.text(9.2, y + 0.25, entry, va="center", fontsize=12, family="monospace")
+    ax.text(5.75, 0.38, "blocks | kernel axes", fontsize=10, style="italic")
+
+    ax.add_patch(
+        FancyBboxPatch(
+            (0.0, 0.0),
+            12,
+            0.3,
+            boxstyle="round,pad=0,rounding_size=0.06",
+            facecolor="#fde9c9",
+            edgecolor=edge,
+            lw=0.8,
+        )
     )
     ax.text(
-        0.0,
-        0.0,
-        "The helpers call apply_ufunc_ctl; the diagnostics of dyn, sigma and thermdyn call it directly.",
-        fontsize=10.5,
-        style="italic",
+        6.0,
+        0.15,
+        "all through apply_ufunc_ctl, under ParallelControl: num_workers, num_kernels, num_threads",
+        ha="center",
+        va="center",
+        fontsize=11,
     )
-
     fig.tight_layout()
     fig.savefig(outfile, dpi=110)
     plt.close(fig)
