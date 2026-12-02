@@ -37,7 +37,8 @@ The short version
 - The order of the dimensions does not change the results. A working dimension that is already the
   last one, like ``y, x`` for a horizontal regridding, is the fastest: otherwise the blocks are
   transposed and copied, which takes 1.5 to 3.6 times longer for a vertical interpolation or a tidal
-  analysis, see :ref:`indepth.performance.measures`. Put it last, like ``(..., time, y, x, z)``, when it matters.
+  analysis, see :ref:`indepth.performance.measures`. Put the dimension of a function that matters
+  last in the data, like ``z`` in ``(time, y, x, z)`` for a vertical interpolation.
 - The types are kept: ``float32`` in, ``float32`` out.
 
 The working dimension is the last axis
@@ -46,10 +47,13 @@ The working dimension is the last axis
 The blocks that :func:`xarray.apply_ufunc` gives to a function have the working dimension, also
 called the core dimension, as the last axis: a ``(nt, nz, ny, nx)`` array is transposed to
 ``(nt, ny, nx, nz)``, a view that is copied by the kernels that need contiguous data.
-The numba kernels of xoa work on any axis: they view the arrays as ``(nouter, n, ninner)`` with
+The 1D kernels of :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d` and
+:func:`xoa.interp.isoslice` work on any axis: they view the arrays as ``(nouter, n, ninner)`` with
 :func:`xoa.core.num.broadcast_along_axis`, ``ninner`` being 1 for the last axis, and a view is
 a reshape without a copy when the strides allow it. The kernels then loop in parallel on the
-``nouter * ninner`` columns.
+``nouter * ninner`` columns. The other kernels have their own layout: the tidal and signal ones take the
+working axis first, which :func:`xoa.core.num.map_last_axis` adapts, and the horizontal ones
+work on the flattened horizontal dimensions.
 
 The other arrays, like the coordinates, may have only some of the dimensions.
 :func:`xoa.core.num.broadcast_along_axis` views them as ``(mouter, n, minner)``,
@@ -121,14 +125,14 @@ Which functions work block by block
     * - :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`, :func:`xoa.interp.isoslice`,
         :func:`xoa.thermdyn.get_n2`
       - the vertical one
-      - about the input and the output
+      - the input and the output, plus a copy of the input when the vertical dimension is not the last one
     * - :meth:`xoa.regrid.Regridder.regrid`, :meth:`xoa.interp.Interpolator.interp`,
         :meth:`xoa.interp.Interpolator.interp_with_time`
       - the horizontal ones
       - the input and the output, plus copies of the block made by the kernels
     * - :func:`xoa.tide.harmonic_analysis` and its variants
       - time
-      - the input, plus the coefficients: the kernels work on slabs of 64 points
+      - the input, plus a copy of it when time is not the last dimension, and the coefficients: the kernels work on slabs of 64 points
     * - :func:`xoa.tide.harmonic_predict` and its variants
       - constituents
       - the output, which is much larger than the coefficients
@@ -170,8 +174,9 @@ Three settings share the cpus and the memory, and are gathered in
     The other blocks wait for a free dask thread.
 
 Without a control, each dask worker would run its kernel with all the numba threads,
-which oversubscribes the cpus. The blocks of :func:`xoa.grid.map_along_dim`, hence those
-of the vertical regridding, the interpolations and the tidal analyses, always run under
+which oversubscribes the cpus. The blocks of :func:`xoa.parallel.apply_ufunc_ctl` and of the
+functions built on it, like :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`,
+hence those of the regridding, the interpolations and the tidal analyses, always run under
 the active control. The default is 2 workers, as many kernels as workers (automatic) and the cpus divided by
 the number of kernels for the threads (automatic). ``0`` means automatic for the workers too:
 half of the cpus, at most 4.
@@ -278,9 +283,9 @@ The cost does not depend on the kernel, but on the copy of the block, which grow
 smaller blocks, like tiles of a few lines for the tidal analysis, reduce it. A working dimension that
 is already the last one costs nothing.
 
-With depths that don't have the time dimension, :func:`xoa.interp.isoslice` is
-5 times faster with numpy, since the depths are no longer broadcasted to the shape
-of the data, which also saves the memory of a copy of the data.
+The depths that don't have the time dimension, like a ``(z, y, x)`` depth for ``(time, z, y, x)``
+data, are not broadcasted to the shape of the data in :func:`xoa.interp.isoslice` and
+:func:`xoa.regrid.regrid1d`, which saves the memory of a copy of the data.
 
 The tidal analysis of a ``(8760, 302, 302)`` ``float32`` series of 3.2 GB, in blocks of 50 lines
 and with 8 cpus, processes the points by slabs of 64 (:func:`xoa.core.tide.analyse_ssh`),
@@ -299,14 +304,14 @@ the kernel is called once on all the points instead of once per point.
       - 18.3 s
       - 4.7 GB
     * - 1, slabs
-      - 10.3 s
-      - 0.5 GB
+      - 10.7 s
+      - 1.0 GB
     * - 2, before
       - 10.5 s
       - 8.9 GB
     * - 2, slabs
-      - 8.2 s
-      - 1.1 GB
+      - 7.5 s
+      - 2.1 GB
 
 The horizontal regridding of a ``(16, 50, 502, 502)`` ``float32`` array of 800 MB to a
 600 x 600 grid with the bilinear method, in blocks of 4 times and 25 levels:
@@ -325,3 +330,30 @@ The horizontal regridding of a ``(16, 50, 502, 502)`` ``float32`` array of 800 M
       - 6.9 s, 1.4 GB
 
 With the dimensions in another order, like ``(y, x, time, z)``, the blocks are 6 to 8 % slower.
+
+Appendix: the paths of a computation
+====================================
+
+.. figure:: _static/parallel-stack.png
+    :width: 60%
+    :alt: The layers between the public functions and the kernels
+
+    The layers: :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`
+    are built on :func:`xoa.parallel.apply_ufunc_ctl`, which runs the blocks of
+    :func:`xarray.apply_ufunc` under the parallel control.
+
+.. figure:: _static/parallel-paths.png
+    :width: 90%
+    :alt: From the public functions to the block kernels through the parallel control
+
+    The path of each computation, for a field ``(t, z, y, x)``. The working dimensions (orange)
+    are moved last by xarray to make the block, and the kernel reads the block along them:
+    the regridding kernels along the last axis, the tidal ones through
+    :func:`xoa.core.num.map_last_axis` with the time first. Every entry point runs the
+    blocks through :func:`xoa.parallel.apply_ufunc_ctl`. A red arrow is a copy of the block:
+    the vertical kernels copy it when ``z`` is not the last axis in memory, as in ``(t, z, y, x)``.
+
+The entry is chosen as explained in :mod:`xoa.parallel`. Use
+:func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the
+dimensions, :func:`xoa.parallel.apply_along_dims` for one or several working dimensions and a
+single array, and :func:`xoa.parallel.apply_ufunc_ctl` for anything else.

@@ -29,6 +29,8 @@ import os
 import numba
 import numpy as np
 
+from .num import float_signatures, get_kernel_dtype
+
 NOT_CI = os.environ.get("CI", "false") == "false"
 
 #: Gravity acceleration in m s-2
@@ -55,23 +57,12 @@ def _diff_(a, j, i, axis):
     else:
         k0, k1, h = k - 1, k + 1, 0.5
     if axis == 0:
-        return h * (a[k1, i] - a[k0, i])
-    return h * (a[j, k1] - a[j, k0])
+        return h * (np.float64(a[k1, i]) - np.float64(a[k0, i]))
+    return h * (np.float64(a[j, k1]) - np.float64(a[j, k0]))
 
 
 @numba.guvectorize(
-    [
-        (
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-        )
-    ],
+    float_signatures(2, 2, 2, 2, 2, 2, 2, 2),
     "(ny,nx),(ny,nx),(ny,nx),(ny,nx)->(ny,nx),(ny,nx),(ny,nx),(ny,nx)",
     nopython=True,
     cache=NOT_CI,
@@ -105,7 +96,9 @@ def _diff_z_(a, z, k, j, i, axis):
         return np.nan
     k0 = max(k - 1, 0)
     k1 = min(k + 1, nz - 1)
-    return (a[k1, j, i] - a[k0, j, i]) / (z[k1, j, i] - z[k0, j, i])
+    return (np.float64(a[k1, j, i]) - np.float64(a[k0, j, i])) / (
+        np.float64(z[k1, j, i]) - np.float64(z[k0, j, i])
+    )
 
 
 @numba.njit(cache=NOT_CI, nogil=True)
@@ -121,19 +114,7 @@ def _gradient_z_(a, z, dx, dy, k, j, i, az):
 
 
 @numba.guvectorize(
-    [
-        (
-            numba.float64[:, :, :],
-            numba.float64[:, :, :],
-            numba.float64[:, :, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :, :],
-            numba.float64[:, :, :],
-            numba.float64[:, :, :],
-            numba.float64[:, :, :],
-        )
-    ],
+    float_signatures(3, 3, 3, 2, 2, 3, 3, 3, 3),
     "(nz,ny,nx),(nz,ny,nx),(nz,ny,nx),(ny,nx),(ny,nx)->(nz,ny,nx),(nz,ny,nx),(nz,ny,nx),(nz,ny,nx)",
     nopython=True,
     cache=NOT_CI,
@@ -158,11 +139,12 @@ def _kinematics_z_(u, v, z, dx, dy, div, sn, ss, vort):
 
 
 def _prepare_(u, v, dx, dy):
-    u = np.asarray(u, dtype="d")
-    v = np.asarray(v, dtype="d")
+    dtype = get_kernel_dtype(u, v)
+    u = np.asarray(u, dtype=dtype)
+    v = np.asarray(v, dtype=dtype)
     shape = u.shape[-2:]
-    dx = np.broadcast_to(np.asarray(dx, dtype="d"), shape)
-    dy = np.broadcast_to(np.asarray(dy, dtype="d"), shape)
+    dx = np.broadcast_to(np.asarray(dx, dtype=dtype), shape)
+    dy = np.broadcast_to(np.asarray(dy, dtype=dtype), shape)
     return u, v, dx, dy
 
 
@@ -198,7 +180,7 @@ def kinematics(u, v, dx, dy, z=None):
     if z is None:
         return _kinematics_(*_prepare_(u, v, dx, dy))
     u, v, dx, dy = _prepare_(u, v, dx, dy)
-    z = np.asarray(z, dtype="d")
+    z = np.asarray(z, dtype=u.dtype)
     if u.ndim < 3 or z.shape[-3:] != u.shape[-3:]:
         raise ValueError("u, v and z must have the same last three dimensions: z, y and x")
     return _kinematics_z_(u, v, z, dx[..., :, :], dy[..., :, :])
@@ -231,16 +213,7 @@ def coriolis(lat):
 
 
 @numba.guvectorize(
-    [
-        (
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-            numba.float64[:, :],
-        )
-    ],
+    float_signatures(2, 2, 2, 2, 2, 2),
     "(ny,nx),(ny,nx),(ny,nx),(ny,nx)->(ny,nx),(ny,nx)",
     nopython=True,
     cache=NOT_CI,
@@ -288,13 +261,14 @@ def geos(ssh, dx, dy, corio):
     array(..., ny, nx)
         Meridional current
     """
-    ssh = np.asarray(ssh, dtype="d")
+    dtype = get_kernel_dtype(ssh)
+    ssh = np.asarray(ssh, dtype=dtype)
     shape = ssh.shape[-2:]
-    corio = np.asarray(corio, dtype="d")
+    corio = np.asarray(corio, dtype=dtype)
     if corio.ndim == 1:
         corio = corio[:, None]
-    dx = np.broadcast_to(np.asarray(dx, dtype="d"), shape)
-    dy = np.broadcast_to(np.asarray(dy, dtype="d"), shape)
+    dx = np.broadcast_to(np.asarray(dx, dtype=dtype), shape)
+    dy = np.broadcast_to(np.asarray(dy, dtype=dtype), shape)
     corio = np.broadcast_to(corio, shape)
     return _geos_(ssh, dx, dy, corio)
 

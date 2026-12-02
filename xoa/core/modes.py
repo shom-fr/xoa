@@ -35,7 +35,7 @@ import os
 import numba
 import numpy as np
 
-from .num import trideigh
+from .num import float_signatures, get_kernel_dtype, trideigh
 
 NOT_CI = os.environ.get("CI", "false") == "false"
 
@@ -228,7 +228,7 @@ def vertical_modes(
 
 
 @numba.guvectorize(
-    [(numba.float64[:], numba.float64[:, :], numba.float64[:], numba.float64[:])],
+    float_signatures(1, 2, 1, 1),
     "(nz),(nm,nz),(nz)->(nm)",
     nopython=True,
     cache=NOT_CI,
@@ -282,13 +282,14 @@ def project(field, modes, dz):
     vertical_modes
     reconstruct
     """
+    dtype = get_kernel_dtype(field, modes, dz)
     return _project_(
-        np.asarray(field, dtype="d"), np.asarray(modes, dtype="d"), np.asarray(dz, dtype="d")
+        np.asarray(field, dtype=dtype), np.asarray(modes, dtype=dtype), np.asarray(dz, dtype=dtype)
     )
 
 
 @numba.guvectorize(
-    [(numba.float64[:], numba.float64[:, :], numba.float64[:])],
+    float_signatures(1, 2, 1),
     "(nm),(nm,nz)->(nz)",
     nopython=True,
     cache=NOT_CI,
@@ -327,4 +328,5 @@ def reconstruct(amps, modes):
     vertical_modes
     project
     """
-    return _reconstruct_(np.asarray(amps, dtype="d"), np.asarray(modes, dtype="d"))
+    dtype = get_kernel_dtype(amps, modes)
+    return _reconstruct_(np.asarray(amps, dtype=dtype), np.asarray(modes, dtype=dtype))

@@ -366,8 +366,10 @@ def gen_dask_threads(outfile):
             for k in range(4):
                 ax.add_patch(
                     Polygon(
-                        [(1.4 * i + 0.22 * (k - 2) + 0.02 + dx, 0.1 + dy) for dx, dy in
-                         ((0, 0), (0.18, 0), (0.18, 0.3), (0, 0.3))],
+                        [
+                            (1.4 * i + 0.22 * (k - 2) + 0.02 + dx, 0.1 + dy)
+                            for dx, dy in ((0, 0), (0.18, 0), (0.18, 0.3), (0, 0.3))
+                        ],
                         facecolor="#cde9f5",
                         edgecolor="#1f3a5f",
                         lw=0.8,
@@ -380,6 +382,247 @@ def gen_dask_threads(outfile):
     plt.close(fig)
 
 
+def gen_parallel_paths(outfile):
+    """Figure of the paths from the public functions to the kernels, with the dimensions"""
+    fig, ax = plt.subplots(figsize=(10.6, 6.7))
+    ax.set(xlim=(0, 14.6), ylim=(-0.2, 8.6))
+    ax.axis("off")
+    blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
+
+    def chips(x, y, labels, core=()):
+        for label in labels:
+            w = 0.3 + 0.14 * len(label)
+            ax.add_patch(
+                FancyBboxPatch(
+                    (x, y),
+                    w,
+                    0.38,
+                    boxstyle="round,pad=0,rounding_size=0.05",
+                    facecolor=orange if label in core else blue,
+                    edgecolor=edge,
+                    lw=0.7,
+                )
+            )
+            ax.text(x + w / 2, y + 0.19, label, ha="center", va="center", fontsize=9)
+            x += w + 0.08
+
+    def arrow(x0, x1, y):
+        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color=edge, lw=0.8))
+
+    for x, label in (
+        (0.0, "You call"),
+        (4.6, "Entry point"),
+        (6.6, "Field"),
+        (9.2, "Block"),
+        (11.9, "Kernel reads"),
+    ):
+        ax.text(x, 8.3, label, fontsize=12, style="italic")
+
+    vert = ("m", "z", "1")  # blocks have z last: (outer, z, inner=1)
+    rows = [
+        ("regrid1d, extrap1d", "core.regrid.<method>1d", "map_along_dim", "tzyx", "z", "z", vert),
+        ("isoslice", "core.isoslice", "map_along_dim", "tzyx", "z", "z", vert),
+        ("get_n2", "core.thermdyn.n2_at_levels", "map_along_dim", "tzyx", "z", "z", vert),
+        (
+            "tide analysis, prediction",
+            "core.tide.*",
+            "map_along_dim\n+ map_last_axis",
+            "tzyx",
+            "t",
+            "t",
+            ("t", "n"),
+        ),
+        (
+            "regrid2d, interp (2D)",
+            "Regridder.regrid, Interpolator.interp",
+            "apply_along_dims",
+            "tzyx",
+            "yx",
+            "yx",
+            ("...", "y", "x"),
+        ),
+        (
+            "interp with time",
+            "Interpolator.interp_with_time",
+            "apply_ufunc_ctl\n+ moveaxis",
+            "tzyx",
+            "tyx",
+            "tyx",
+            ("t", "...", "y", "x"),
+        ),
+        (
+            "sigma levels",
+            "core.sigma.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "z",
+            "z",
+            ("...", "z"),
+        ),
+        (
+            "vorticity, divergence, geostrophy",
+            "core.dyn.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "yx",
+            "yx",
+            ("...", "y", "x"),
+        ),
+        (
+            "vertical modes",
+            "core.modes.* (gufunc)",
+            "apply_ufunc_ctl",
+            "tzyx",
+            "z",
+            "z",
+            ("...", "z"),
+        ),
+    ]
+    for i, (call, kernel, entry, field, core, _core2, view) in enumerate(rows):
+        y = 7.5 - 0.8 * i
+        ax.text(0.0, y + 0.3, call, fontsize=10.5, va="center")
+        ax.text(
+            0.0,
+            y + 0.02,
+            "  " + kernel,
+            fontsize=8.5,
+            va="center",
+            color="#555555",
+            family="monospace",
+        )
+        ax.text(
+            4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace", linespacing=1.0
+        )
+        dims = list(field)
+        chips(6.6, y, dims, core)
+        loop = [d for d in dims if d not in core]
+        block = loop + list(core)
+        arrow(8.75, 9.05, y + 0.19)
+        chips(9.2, y, block, core)
+        if i < 3:  # the kernel adapter copies the transposed block
+            ax.annotate(
+                "",
+                (11.8, y + 0.19),
+                (11.4, y + 0.19),
+                arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
+            )
+            ax.text(11.6, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
+        else:
+            arrow(11.4, 11.8, y + 0.19)
+        chips(11.9, y, view, set(view) & set("tzyx"))
+    # Legend
+    ly = -0.05
+    ax.plot([0, 14.6], [ly + 0.65, ly + 0.65], color="#cccccc", lw=0.8)
+    chips(0.0, ly, ["z"], {"z"})
+    ax.text(0.65, ly + 0.19, "working dimension, moved last by xarray", va="center", fontsize=10)
+    chips(5.6, ly, ["m"])
+    ax.text(6.25, ly + 0.19, "all the other points, flattened", va="center", fontsize=10)
+    ax.annotate(
+        "",
+        (10.3, ly + 0.19),
+        (9.7, ly + 0.19),
+        arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
+    )
+    ax.text(10.45, ly + 0.19, "the block is copied", va="center", fontsize=10)
+    fig.tight_layout()
+    fig.savefig(outfile, dpi=110)
+    plt.close(fig)
+
+
+def gen_parallel_stack(outfile):
+    """Figure of the layers between the public functions and the kernels"""
+    fig, ax = plt.subplots(figsize=(8.2, 4.6))
+    ax.set(xlim=(0, 12), ylim=(0, 6.2))
+    ax.axis("off")
+    edge = "#1f3a5f"
+
+    def box(x, y, w, h, title, text, color):
+        ax.add_patch(
+            FancyBboxPatch(
+                (x, y),
+                w,
+                h,
+                boxstyle="round,pad=0,rounding_size=0.08",
+                facecolor=color,
+                edgecolor=edge,
+                lw=0.8,
+            )
+        )
+        ax.text(
+            x + w / 2,
+            y + h - 0.22,
+            title,
+            ha="center",
+            va="center",
+            fontsize=11,
+            family="monospace",
+            fontweight="bold",
+        )
+        if text:
+            ax.text(x + w / 2, y + h / 2 - 0.12, text, ha="center", va="center", fontsize=8.5)
+
+    def arrow(x, y0, y1):
+        ax.annotate("", (x, y1), (x, y0), arrowprops=dict(arrowstyle="->", color=edge))
+
+    box(
+        0.0,
+        5.1,
+        12,
+        0.9,
+        "public functions",
+        "regrid1d  isoslice  get_n2  tide  |  regrid2d  interp  |  sigma  dyn  modes  thermdyn",
+        "#f3f3f3",
+    )
+    box(
+        0.0,
+        3.6,
+        5.8,
+        1.1,
+        "map_along_dim",
+        "one working dimension, coordinates with some dims:\nequal-rank blocks, kernel(..., axis=-1), dtype",
+        "#cde9f5",
+    )
+    box(
+        6.2,
+        3.6,
+        5.8,
+        1.1,
+        "apply_along_dims",
+        "one array or dataset, one or several working dims:\nkernel(block), dtype",
+        "#cde9f5",
+    )
+    for x in (2.9, 9.1):
+        arrow(x, 5.1, 4.7)
+    arrow(2.9, 3.6, 3.15)
+    arrow(9.1, 3.6, 3.15)
+    arrow(6.0, 5.1, 3.15)
+    ax.text(6.15, 4.85, "directly", fontsize=9, style="italic")
+    box(
+        0.0,
+        2.2,
+        12,
+        0.95,
+        "apply_ufunc_ctl",
+        "ParallelControl: num_workers, num_kernels, num_threads",
+        "#fde9c9",
+    )
+    arrow(6.0, 2.2, 1.85)
+    box(
+        0.0,
+        0.9,
+        12,
+        0.95,
+        "xarray.apply_ufunc",
+        "working dimensions moved last; one numpy block per chunk of the other dimensions",
+        "#e9e4f5",
+    )
+    arrow(6.0, 0.9, 0.55)
+    ax.text(6.0, 0.28, "numpy block  ->  kernel", ha="center", fontsize=11, family="monospace")
+    fig.tight_layout()
+    fig.savefig(outfile, dpi=110)
+    plt.close(fig)
+
+
 def genfigs(app):
     """Generate the figures during the documentation compilation"""
     gendir = os.path.join(app.env.srcdir, "_static")
@@ -387,6 +630,8 @@ def genfigs(app):
     gen_method_stencils(os.path.join(gendir, "method-stencils.png"))
     gen_chunks(os.path.join(gendir, "chunks.png"))
     gen_dask_threads(os.path.join(gendir, "dask-threads.png"))
+    gen_parallel_stack(os.path.join(gendir, "parallel-stack.png"))
+    gen_parallel_paths(os.path.join(gendir, "parallel-paths.png"))
 
 
 def setup(app):
@@ -400,3 +645,5 @@ if __name__ == "__main__":
     gen_method_stencils(os.path.join(outdir, "method-stencils.png"))
     gen_chunks(os.path.join(outdir, "chunks.png"))
     gen_dask_threads(os.path.join(outdir, "dask-threads.png"))
+    gen_parallel_stack(os.path.join(outdir, "parallel-stack.png"))
+    gen_parallel_paths(os.path.join(outdir, "parallel-paths.png"))

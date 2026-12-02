@@ -155,6 +155,15 @@ class TestAlongAxis:
         assert vd.shape == (3, 10, 20) and vz.shape == (1, 10, 20) and vl.shape == (1, 20, 1)
         assert np.shares_memory(vd, data) and np.shares_memory(vz, depth)
 
+    def test_broadcast_along_axis_first_axes(self):
+        # A depth that misses the first axes of the data, with the working axis last: no copy
+        data = np.ones((3, 4, 5, 10))
+        depth = np.ones((4, 5, 10))
+        (vd, vz), outer, inner = num.broadcast_along_axis(data, depth, axis=-1)
+        assert (outer, inner) == ((3, 4, 5), ())
+        assert vd.shape == (60, 10, 1) and vz.shape == (20, 10, 1)
+        assert np.shares_memory(vz, depth)
+
     def test_broadcast_along_axis_partly(self):
         data = np.ones((3, 10, 4, 5))
         depth = np.arange(50.0).reshape(10, 1, 5)  # broadcasted along y only: a copy
@@ -225,3 +234,14 @@ def test_get_kernel_dtype():
     assert num.get_kernel_dtype(np.zeros(2, "f4")) == "f4"
     for dtype in ("f8", "f2", "i4", "bool"):
         assert num.get_kernel_dtype(np.zeros(2, dtype)) == "f8"
+    assert num.get_kernel_dtype(np.zeros(2, "f4"), np.zeros(2, "f4")) == "f4"
+    assert num.get_kernel_dtype(np.zeros(2, "f4"), np.zeros(2, "f8")) == "f8"
+
+
+def test_float_signatures():
+    import numba
+
+    sigs = num.float_signatures(2, numba.int64, 1)
+    assert len(sigs) == 2
+    assert sigs[0] == (numba.float32[:, :], numba.int64, numba.float32[:])
+    assert sigs[1] == (numba.float64[:, :], numba.int64, numba.float64[:])
