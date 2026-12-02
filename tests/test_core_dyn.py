@@ -369,3 +369,31 @@ class TestKinematicsZ:
             dyn.relvort(u, v, res, res, z[:-1])
         with pytest.raises(ValueError, match="same last three dimensions"):
             dyn.relvort(u[0], v[0], res, res, z[0])
+
+
+class TestFloat32:
+    """Single precision data stay in single precision, close to the double precision results"""
+
+    def test_kinematics_and_geos(self):
+        x, y = _grid()
+        rng = np.random.default_rng(0)
+        u = (0.1 * np.sin(x / 5e3) + 0.01 * rng.random(x.shape)).astype("f4")
+        v = (0.1 * np.cos(y / 5e3) + 0.01 * rng.random(x.shape)).astype("f4")
+        res = np.full(x.shape, 1000.0, "f4")
+        for out, ref in zip(
+            dyn.kinematics(u, v, res, res),
+            dyn.kinematics(*(a.astype("d") for a in (u, v, res, res))),
+        ):
+            assert out.dtype == "f4"
+            np.testing.assert_allclose(out, ref, rtol=1e-4, atol=1e-9)
+        corio = dyn.coriolis(np.full(x.shape, 40.0))
+        ug, vg = dyn.geos(u, res, res, corio)
+        ugd, vgd = dyn.geos(u.astype("d"), res.astype("d"), res.astype("d"), corio)
+        assert ug.dtype == vg.dtype == "f4"
+        np.testing.assert_allclose(ug, ugd, rtol=1e-4, atol=1e-9)
+        np.testing.assert_allclose(vg, vgd, rtol=1e-4, atol=1e-9)
+
+    def test_other_types_in_double_precision(self):
+        x, y = _grid()
+        assert dyn.relvort(x.astype("i4"), y.astype("i4"), 1.0, 1.0).dtype == "f8"
+        assert dyn.relvort(x.astype("f4"), y, 1.0, 1.0).dtype == "f8"

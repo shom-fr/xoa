@@ -19,6 +19,7 @@ New features
 - Add :func:`xoa.tide.nodal_modulation`, the nodal corrections relative to a reference time, and :func:`xoa.core.time.to_seconds`.
 - :func:`xoa.grid.map_along_dim` runs through :func:`xoa.parallel.apply_ufunc_ctl`: the functions get the working dimension as the last axis, and the result has the requested type, also for numpy arrays. The vertical kernels view transposed blocks without copying them when the strides allow it.
 - The horizontal regridding and interpolation kernels work in ``float32`` for ``float32`` data, in double precision internally.
+- The kinematics, geostrophy and vertical mode projection kernels of :mod:`xoa.core.dyn` and :mod:`xoa.core.modes` accept ``float32`` data and keep it, with differences computed in double precision.
 - The tidal analyses call their kernels once per block, instead of once per point.
 - Add :mod:`xoa.parallel` with :func:`xoa.parallel.apply_ufunc_ctl`, the only way to call :func:`xarray.apply_ufunc` in xoa, which runs the blocks under the parallel control, and :func:`xoa.parallel.apply_along_dims`, which applies a function to the last axes of the blocks of an array or dataset.
 - Add :func:`xoa.parallel.add_parallel_arguments` and :func:`xoa.parallel.get_control_from_args` to set the parallelism with ``--num-workers``, ``--num-kernels`` and ``--num-threads`` command line options.

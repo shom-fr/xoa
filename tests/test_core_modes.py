@@ -274,3 +274,17 @@ class TestSolvers:
             np.testing.assert_allclose(c[k], ck, equal_nan=True)
         # The speeds vary smoothly with the stratification
         assert (np.diff(c[:, 1]) > 0).all()
+
+
+def test_project_reconstruct_float32():
+    z, n2 = _column(nz=40)
+    F, c, dz = modes.vertical_modes(n2, z, nmodes=4)
+    prof = np.cos(z / 300.0)
+    amps = modes.project(prof, F, dz)
+    rec = modes.reconstruct(amps, F)
+    amps32 = modes.project(prof.astype("f4"), F.astype("f4"), dz.astype("f4"))
+    rec32 = modes.reconstruct(amps32, F.astype("f4"))
+    assert amps32.dtype == rec32.dtype == "f4"
+    np.testing.assert_allclose(amps32, amps, rtol=1e-4, atol=1e-6)
+    np.testing.assert_allclose(rec32, rec, rtol=1e-4, atol=1e-6)
+    assert modes.project(prof.astype("f4"), F, dz).dtype == "f8"

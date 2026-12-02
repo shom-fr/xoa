@@ -384,8 +384,8 @@ def gen_dask_threads(outfile):
 
 def gen_parallel_paths(outfile):
     """Figure of the paths from the public functions to the kernels, with the dimensions"""
-    fig, ax = plt.subplots(figsize=(13.5, 7.2))
-    ax.set(xlim=(0, 16), ylim=(0, 8.6))
+    fig, ax = plt.subplots(figsize=(10.6, 6.7))
+    ax.set(xlim=(0, 14.6), ylim=(-0.2, 8.6))
     ax.axis("off")
     blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
 
@@ -412,9 +412,9 @@ def gen_parallel_paths(outfile):
     for x, label in (
         (0.0, "You call"),
         (4.6, "Entry point"),
-        (7.4, "Field"),
-        (10.2, "Block"),
-        (13.0, "Kernel reads"),
+        (6.6, "Field"),
+        (9.2, "Block"),
+        (11.9, "Kernel reads"),
     ):
         ax.text(x, 8.3, label, fontsize=12, style="italic")
 
@@ -424,7 +424,7 @@ def gen_parallel_paths(outfile):
         ("isoslice", "core.isoslice", "map_along_dim", "tzyx", "z", "z", vert),
         ("get_n2", "core.thermdyn.n2_at_levels", "map_along_dim", "tzyx", "z", "z", vert),
         (
-            "tide analysis, prediction, diagnostics",
+            "tide analysis, prediction",
             "core.tide.*",
             "map_along_dim\n+ map_last_axis",
             "tzyx",
@@ -480,7 +480,7 @@ def gen_parallel_paths(outfile):
     ]
     for i, (call, kernel, entry, field, core, _core2, view) in enumerate(rows):
         y = 7.5 - 0.8 * i
-        ax.text(0.0, y + 0.3, call, fontsize=11, va="center")
+        ax.text(0.0, y + 0.3, call, fontsize=10.5, va="center")
         ax.text(
             0.0,
             y + 0.02,
@@ -494,36 +494,36 @@ def gen_parallel_paths(outfile):
             4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace", linespacing=1.0
         )
         dims = list(field)
-        chips(7.4, y, dims, core)
+        chips(6.6, y, dims, core)
         loop = [d for d in dims if d not in core]
         block = loop + list(core)
-        arrow(9.65, 10.05, y + 0.19)
-        chips(10.2, y, block, core)
+        arrow(8.75, 9.05, y + 0.19)
+        chips(9.2, y, block, core)
         if i < 3:  # the kernel adapter copies the transposed block
             ax.annotate(
                 "",
-                (12.85, y + 0.19),
-                (12.45, y + 0.19),
+                (11.8, y + 0.19),
+                (11.4, y + 0.19),
                 arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
             )
-            ax.text(12.65, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
+            ax.text(11.6, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
         else:
-            arrow(12.45, 12.85, y + 0.19)
-        chips(13.0, y, view, set(view) & set("tzyx"))
-    ax.text(
-        0.0,
-        0.55,
-        "Orange: working dimensions, moved last by xarray into a block (a transposed view). "
-        "m: the other points flattened. Red arrow: a copy of the block, because z is not last in memory.",
-        fontsize=10,
+            arrow(11.4, 11.8, y + 0.19)
+        chips(11.9, y, view, set(view) & set("tzyx"))
+    # Legend
+    ly = -0.05
+    ax.plot([0, 14.6], [ly + 0.65, ly + 0.65], color="#cccccc", lw=0.8)
+    chips(0.0, ly, ["z"], {"z"})
+    ax.text(0.65, ly + 0.19, "working dimension, moved last by xarray", va="center", fontsize=10)
+    chips(5.6, ly, ["m"])
+    ax.text(6.25, ly + 0.19, "all the other points, flattened", va="center", fontsize=10)
+    ax.annotate(
+        "",
+        (10.3, ly + 0.19),
+        (9.7, ly + 0.19),
+        arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
     )
-    ax.text(
-        0.0,
-        0.15,
-        "Every entry point runs the blocks through apply_ufunc_ctl, under ParallelControl "
-        "(num_workers, num_kernels, num_threads).",
-        fontsize=10,
-    )
+    ax.text(10.45, ly + 0.19, "the block is copied", va="center", fontsize=10)
     fig.tight_layout()
     fig.savefig(outfile, dpi=110)
     plt.close(fig)
@@ -531,7 +531,7 @@ def gen_parallel_paths(outfile):
 
 def gen_parallel_stack(outfile):
     """Figure of the layers between the public functions and the kernels"""
-    fig, ax = plt.subplots(figsize=(10, 4.9))
+    fig, ax = plt.subplots(figsize=(8.2, 4.6))
     ax.set(xlim=(0, 12), ylim=(0, 6.2))
     ax.axis("off")
     edge = "#1f3a5f"
@@ -559,7 +559,7 @@ def gen_parallel_stack(outfile):
             fontweight="bold",
         )
         if text:
-            ax.text(x + w / 2, y + h / 2 - 0.12, text, ha="center", va="center", fontsize=9.5)
+            ax.text(x + w / 2, y + h / 2 - 0.12, text, ha="center", va="center", fontsize=8.5)
 
     def arrow(x, y0, y1):
         ax.annotate("", (x, y1), (x, y0), arrowprops=dict(arrowstyle="->", color=edge))

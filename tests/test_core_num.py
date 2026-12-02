@@ -234,3 +234,14 @@ def test_get_kernel_dtype():
     assert num.get_kernel_dtype(np.zeros(2, "f4")) == "f4"
     for dtype in ("f8", "f2", "i4", "bool"):
         assert num.get_kernel_dtype(np.zeros(2, dtype)) == "f8"
+    assert num.get_kernel_dtype(np.zeros(2, "f4"), np.zeros(2, "f4")) == "f4"
+    assert num.get_kernel_dtype(np.zeros(2, "f4"), np.zeros(2, "f8")) == "f8"
+
+
+def test_float_signatures():
+    import numba
+
+    sigs = num.float_signatures(2, numba.int64, 1)
+    assert len(sigs) == 2
+    assert sigs[0] == (numba.float32[:, :], numba.int64, numba.float32[:])
+    assert sigs[1] == (numba.float64[:, :], numba.int64, numba.float64[:])

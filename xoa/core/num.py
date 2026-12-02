@@ -142,12 +142,34 @@ def get_float_dtype(*arrays):
     return np.dtype("d")
 
 
-def get_kernel_dtype(arr):
-    """Floating type in which numba kernels get an array: ``float32`` is kept, else ``float64``
+def get_kernel_dtype(*arrays):
+    """Floating type in which numba kernels get arrays: ``float32`` if all are, else ``float64``
 
     The kernels accumulate in double precision whatever this type is.
     """
-    return np.dtype("f") if np.asarray(arr).dtype == np.float32 else np.dtype("d")
+    return (
+        np.dtype("f") if all(np.asarray(a).dtype == np.float32 for a in arrays) else np.dtype("d")
+    )
+
+
+def float_signatures(*args):
+    """Signatures of a numba gufunc, for single and double precision
+
+    Parameters
+    ----------
+    args: int, numba type
+        Number of dimensions of an array argument, or the type of a scalar argument.
+        All the arrays are of the same floating type in a signature.
+
+    Returns
+    -------
+    list of tuple
+        The two signatures, which are ``float32`` and ``float64`` arrays.
+    """
+    return [
+        tuple(dtype[(slice(None),) * arg] if isinstance(arg, int) else arg for arg in args)
+        for dtype in (numba.float32, numba.float64)
+    ]
 
 
 def cast_scalar(value, dtype):
