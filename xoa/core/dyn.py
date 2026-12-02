@@ -75,6 +75,7 @@ def _diff_(a, j, i, axis):
     "(ny,nx),(ny,nx),(ny,nx),(ny,nx)->(ny,nx),(ny,nx),(ny,nx),(ny,nx)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _kinematics_(u, v, dx, dy, div, sn, ss, vort):
     ny, nx = u.shape
@@ -136,6 +137,7 @@ def _gradient_z_(a, z, dx, dy, k, j, i, az):
     "(nz,ny,nx),(nz,ny,nx),(nz,ny,nx),(ny,nx),(ny,nx)->(nz,ny,nx),(nz,ny,nx),(nz,ny,nx),(nz,ny,nx)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _kinematics_z_(u, v, z, dx, dy, div, sn, ss, vort):
     nz, ny, nx = u.shape
@@ -242,6 +244,7 @@ def coriolis(lat):
     "(ny,nx),(ny,nx),(ny,nx),(ny,nx)->(ny,nx),(ny,nx)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _geos_(ssh, dx, dy, corio, ug, vg):
     ny, nx = ssh.shape
@@ -353,6 +356,7 @@ def _smooth_(a, valid):
     "(ny,nx),(ny,nx),(ny,nx),(ny,nx),(ny,nx),(),(),(),(),(),(),()->(ny,nx),(ny,nx)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _cyclogeos_(ug, vg, dx, dy, corio, niter, tol, relax, fmin, divmax, full, smooth, uc, vc):
     ny, nx = ug.shape

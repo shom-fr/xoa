@@ -13,6 +13,7 @@ dependencies:
   - pip
   - python>=3
   - scipy
+  - threadpoolctl
   - xarray
   - xesmf
   - pip:

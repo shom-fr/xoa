@@ -120,6 +120,11 @@ panel_style = string(default="{a})") # label format
 panel_loc = string(default="upper left") # label location
 panel_pad = float(default=0.03) # distance to the axes corner
 
+[parallel] # parallelism of dask workers and numba threads, see xoa.core.parallel
+num_workers = integer(min=0, default=2) # dask threads, hence blocks in memory at the same time: the main memory setting, 0 for automatic (half of the cpus, at most 4)
+num_kernels = integer(min=0, default=0) # maximal number of numba kernels running at the same time, lowered to num_workers, 0 for automatic
+num_threads = integer(min=0, default=0) # numba and BLAS threads in each kernel, 0 for automatic (the cpus divided by num_kernels)
+
 [layers] # background layers of maps, one subsection per layer
     [[__many__]]
     kind = option("wms", "wmts", default="wmts") # type of web map service
@@ -137,6 +142,13 @@ CONFIG_DEFAULTS = """
     layer = NatGeo_World_Map
     attribution = "Esri, National Geographic"
 """
+
+#: Environment variables that set the parallelism options, read when the options are first loaded
+ENV_OPTIONS = {
+    "XOA_NUM_WORKERS": ("parallel", "num_workers"),
+    "XOA_NUM_KERNELS": ("parallel", "num_kernels"),
+    "XOA_NUM_THREADS": ("parallel", "num_threads"),
+}
 
 _PACKAGES = [
     "platformdirs",
@@ -245,6 +257,9 @@ def load_options(cfgfile=None):
             options.merge(
                 configobj.ConfigObj(default_user_config_file, raise_errors=True, list_values=True)
             )
+        for var, (section, option) in ENV_OPTIONS.items():
+            if var in os.environ:
+                options.merge({section: {option: os.environ[var]}})
     else:
         options = copy.deepcopy(_XOA_CACHE["options"])
     if cfgfile:

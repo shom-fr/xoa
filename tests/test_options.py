@@ -62,6 +62,26 @@ class TestOptionsManagement:
         assert value is False
 
 
+def test_parallel_options_come_from_the_environment(monkeypatch):
+    monkeypatch.setenv("XOA_NUM_WORKERS", "3")
+    monkeypatch.setenv("XOA_NUM_THREADS", "1")
+    try:
+        options.reset_options()
+        assert options.get_option("parallel.num_workers") == 3
+        assert options.get_option("parallel.num_threads") == 1
+        assert options.get_option("parallel.num_kernels") == 0
+        with options.set_options("parallel", num_workers=1):  # python prevails
+            assert options.get_option("parallel.num_workers") == 1
+        monkeypatch.setenv("XOA_NUM_KERNELS", "many")
+        options.reset_options()
+        with pytest.raises(exceptions.XoaConfigError):
+            options.get_options()
+    finally:
+        monkeypatch.undo()
+        options.reset_options()
+    assert options.get_option("parallel.num_workers") == 2
+
+
 def test_get_options():
     opts = options.get_options()
     assert opts["plot"]["cmapdiv"] == options.get_option("plot.cmapdiv")

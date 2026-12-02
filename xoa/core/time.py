@@ -22,6 +22,22 @@ import numpy as np
 
 NOT_CI = os.environ.get("CI", "false") == "false"
 
+# %% Conversions
+
+
+def to_seconds(time_values):
+    """Time values as float64 seconds since 1970-01-01
+
+    Parameters
+    ----------
+    time_values: array-like of datetime64 or float seconds
+    """
+    t = np.asarray(time_values)
+    if np.issubdtype(t.dtype, np.datetime64):
+        return t.astype("datetime64[ns]").astype(np.int64) / 1e9
+    return t.astype(np.float64)
+
+
 # %% Fractional time indices
 
 

@@ -47,8 +47,12 @@ to use them temporarily as a context manager::
 Options are merged, so the file only needs to contain the ones to change.
 Unknown options and invalid values raise an :class:`xoa.exceptions.XoaConfigError`.
 
+The ``parallel`` options can also be set with the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and
+``XOA_NUM_THREADS`` environment variables, which prevail over the user configuration file and
+are read when the options are first loaded, see :ref:`indepth.performance`.
+
 Precedence, from the lowest to the highest: the default values, the user configuration file,
-the options loaded or set in python, and the arguments of the functions.
+the environment variables, the options loaded or set in python, and the arguments of the functions.
 The plot functions use the ``plot`` options when the corresponding arguments are ``None``.
 
 Inline settings

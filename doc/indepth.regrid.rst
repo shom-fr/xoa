@@ -443,8 +443,14 @@ Cost and memory
   for 300 x 300. It is still the one to keep in a weights file for large grids.
 - Applying weights is parallel and fast. The data are copied at most once, to the layout
   of the kernels, and not at all for a single field without mask. The input is never modified.
-- Kernels work in double precision, so that other types are converted.
-- Dask arrays are loaded in memory by the kernels, variable by variable.
+- Kernels work in double precision, so that other types are converted, but the result keeps the
+  floating type of the input, like ``float32``, and the order of its dimensions.
+- Dask arrays are regridded block by block, lazily, so that only the blocks being processed are
+  in memory, under the :class:`~xoa.core.parallel.ParallelControl` of :ref:`indepth.performance`.
+  The horizontal dimensions are merged into a single chunk: chunk the other ones, like time and
+  depth. On a ``(16, 50, 502, 502)`` array of 800 MB regridded to 600 x 600 points, with chunks of
+  4 times and 25 levels, one worker needs 0.9 GB instead of 6 GB, and two workers with 4 threads
+  each 1.4 GB, in 6.9 s instead of 9.5 s.
 
 Use with numpy arrays
 =====================

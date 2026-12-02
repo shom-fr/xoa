@@ -424,3 +424,11 @@ class TestMixedLayerDepthKind:
             mld_is = thermdyn.mixed_layer_depth(temp, method="deltatemp", temp_kind="insitu")
         np.testing.assert_allclose(mld, mld_is)
         thermdyn.mixed_layer_depth(temp, method="deltatemp", temp_kind="conservative")
+
+
+@pytest.mark.parametrize("dtype", ["f4", "f8"])
+def test_conversions_keep_the_floating_type(dtype):
+    temp, sal, sa, ct = TestKinds.get_state()
+    temp, sal = temp.astype(dtype), sal.astype(dtype)
+    assert thermdyn.convert_sal(sal, "absolute", lat=45.0).dtype == dtype
+    assert thermdyn.convert_temp(temp, "conservative", sal=sal, lat=45.0).dtype == dtype

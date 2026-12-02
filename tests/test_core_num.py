@@ -135,6 +135,17 @@ class TestAlongAxis:
         assert num.view_along_axis(arr, -1).shape == (24, 5, 1)
         assert num.view_along_axis(arr, 0).shape == (1, 2, 60)
 
+    def test_view_along_axis_strides(self):
+        base = np.arange(2 * 3 * 4 * 5.0).reshape(4, 5, 2, 3)
+        arr = base.transpose(2, 3, 0, 1)  # (2, 3, 4, 5), not C-contiguous
+        view = num.view_along_axis(arr, 1)  # the axes before and after can be merged
+        assert np.shares_memory(view, base)
+        np.testing.assert_array_equal(view[1, :, 7], arr[1, :, 1, 2])
+        sliced = np.arange(2 * 3 * 4 * 6.0).reshape(2, 3, 4, 6)[..., :5]  # cannot be merged
+        view = num.view_along_axis(sliced, 1)
+        assert not np.shares_memory(view, sliced)
+        np.testing.assert_array_equal(view[1, :, 7], sliced[1, :, 1, 2])
+
     def test_broadcast_along_axis(self):
         data = np.ones((3, 10, 4, 5))
         depth = np.ones((10, 4, 5))
@@ -154,3 +165,63 @@ class TestAlongAxis:
     def test_broadcast_along_axis_error(self):
         with pytest.raises(ValueError):
             num.broadcast_along_axis(np.ones((3, 10)), np.ones((4, 10)), axis=1)
+
+
+def test_get_float_dtype():
+    f4, f8 = np.zeros(2, "f4"), np.zeros(2, "f8")
+    assert num.get_float_dtype(f4) == "f4"
+    assert num.get_float_dtype(f4, f4, 1.0) == "f4"  # Python scalars are ignored
+    assert num.get_float_dtype(f4, f8) == "f8"
+    assert num.get_float_dtype(f4, np.zeros(2, "i4")) == "f8"
+    assert num.get_float_dtype(np.zeros(2, "i4")) == "f8"
+    assert num.get_float_dtype() == num.get_float_dtype(1.0) == "f8"
+
+
+def test_map_slabs():
+    a = np.arange(20, dtype="f4").reshape(4, 5)
+    shapes = []
+
+    def func(x, y):
+        shapes.append(x.shape)
+        return np.vstack([x.sum(axis=0), (x * y).sum(axis=0)])
+
+    out = num.map_slabs(func, 2, [a, a + 1], slab=2)
+    assert shapes == [(4, 2), (4, 2), (4, 1)] and out.dtype == "d"
+    np.testing.assert_allclose(out, func(a.astype("d"), (a + 1).astype("d")))
+
+
+def test_call_astype():
+    out = num.call_astype(lambda a, k: a * k, [1, 2], "f4", k=2.5)
+    assert out.dtype == "f4" and out.tolist() == [2.5, 5.0]
+    arr = np.ones(3, "f4")
+    assert num.call_astype(lambda a: a, arr, "f4") is arr  # no copy when the type is right
+
+
+def test_cast_scalar():
+    assert num.cast_scalar(2.0, "f4").dtype == "f4"
+    assert num.cast_scalar(np.float64(2), "f4").dtype == "f4"
+    arr = np.ones(3)
+    assert num.cast_scalar(arr, "f4") is arr
+
+
+def test_map_last_axis():
+    calls = []
+
+    def func(a):  # (n, ns) -> (2 n, ns)
+        calls.append(a.shape)
+        return np.concatenate([a, -a])
+
+    data = np.arange(4 * 5 * 6, dtype="f4").reshape(4, 5, 6)
+    out = num.map_last_axis(func, [data], 12, float)
+    np.testing.assert_array_equal(out, np.concatenate([data, -data], axis=2))
+    assert out.dtype == float
+    assert calls == [(6, 20)]  # once, on all the points
+    out = num.map_last_axis(lambda a: -a, [data])  # same size, and type of the kernel
+    np.testing.assert_array_equal(out, -data)
+    assert out.dtype == "f4"
+
+
+def test_get_kernel_dtype():
+    assert num.get_kernel_dtype(np.zeros(2, "f4")) == "f4"
+    for dtype in ("f8", "f2", "i4", "bool"):
+        assert num.get_kernel_dtype(np.zeros(2, dtype)) == "f8"

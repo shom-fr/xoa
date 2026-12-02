@@ -29,6 +29,7 @@ Package API
     xoa.num
     xoa.numbers
     xoa.options
+    xoa.parallel
     xoa.plot
     xoa.poly
     xoa.regrid

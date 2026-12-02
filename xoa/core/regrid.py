@@ -36,6 +36,7 @@ from .num import (
     coo_to_csr,
     csr_spmm_skipna_unified,
     get_iminmax,
+    get_kernel_dtype,
     view_along_axis,
 )
 
@@ -847,7 +848,7 @@ class XYRegridder(XYInterpolator):
         K = int(np.prod(extra)) if extra else 1
 
         X = get_source_matrix(data, self.src_grid.get('mask'))  # (n_src, K)
-        out = np.empty((n_dst, K), dtype=np.float64)
+        out = np.empty((n_dst, K), dtype=data.dtype)
 
         csr_spmm_skipna_unified(
             self._nb_indptr,
@@ -880,7 +881,7 @@ class XYRegridder(XYInterpolator):
         if self.method == 'conservative':
             if self._nb_indptr is None:
                 self.compute_weights()
-            data = np.asarray(data, dtype=np.float64)
+            data = np.asarray(data, dtype=get_kernel_dtype(data))
             if data.shape[-2:] != self.src_grid['lon'].shape:
                 raise ValueError(
                     f"Data shape {data.shape} doesn't match source grid {self.src_grid['lon'].shape}"

@@ -19,6 +19,7 @@ dependencies:
   - pip
   - python>=3.12
   - scipy
+  - threadpoolctl
   - xarray>=2024.6
   - pip:
       - configobj

@@ -32,6 +32,7 @@ from .data import (  # noqa: F401
     get_default_constituents,
     get_frequencies,
     nodal_corrections,
+    nodal_modulation,
     reset_constituents,
     set_constituents,
     unresolved_pairs,

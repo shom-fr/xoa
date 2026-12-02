@@ -91,6 +91,111 @@ def is_float(arr):
     return np.dtype(getattr(arr, "dtype", arr)) in (np.float32, np.float64)
 
 
+def map_last_axis(func, arrays, n_out=None, dtype=None):
+    """Call a function of ``(n, ns)`` arrays, whose working axis is first, on arrays that have it last
+
+    It is the adapter of the kernels that take the working axis first, like those of
+    :mod:`xoa.core.tide` and :mod:`xoa.core.signal`, to the blocks of
+    :func:`xoa.grid.map_along_dim`: the points are flattened and the kernel is called once.
+    The kernels that take an ``axis``, like those of :mod:`xoa.core.regrid`, do not need it.
+
+    Parameters
+    ----------
+    func: callable
+        Function of 2D arrays ``(n, ns)`` that returns a 2D array of `n_out` rows
+    arrays: list of numpy.ndarray
+        Arrays that have the same shape, the last axis being the working one
+    n_out: int, None
+        Size of the result along the last axis, which defaults to the input one
+    dtype: numpy.dtype, None
+        Type of the result, which defaults to the type of the result of `func`
+
+    Return
+    ------
+    numpy.ndarray
+        Array of the shape of the first one, with `n_out` along the last axis
+    """
+    flat = (arr.reshape(-1, arr.shape[-1]).T for arr in arrays)  # views when the strides allow it
+    out = func(*flat).T
+    if dtype is not None:
+        out = out.astype(dtype, copy=False)
+    return out.reshape(arrays[0].shape[:-1] + (arrays[0].shape[-1] if n_out is None else n_out,))
+
+
+def get_float_dtype(*arrays):
+    """Get the floating type shared by arrays
+
+    Parameters
+    ----------
+    arrays: array_like
+        Objects that have a ``dtype``. Those that have not, like Python scalars, are ignored.
+
+    Returns
+    -------
+    numpy.dtype
+        Their common type if they are all floating, like ``float32`` if all of them are,
+        else ``float64``, which is also the default when there is no array.
+    """
+    dtypes = [a.dtype for a in arrays if hasattr(a, "dtype")]
+    if dtypes and all(np.issubdtype(dtype, np.floating) for dtype in dtypes):
+        return np.result_type(*dtypes)
+    return np.dtype("d")
+
+
+def get_kernel_dtype(arr):
+    """Floating type in which numba kernels get an array: ``float32`` is kept, else ``float64``
+
+    The kernels accumulate in double precision whatever this type is.
+    """
+    return np.dtype("f") if np.asarray(arr).dtype == np.float32 else np.dtype("d")
+
+
+def cast_scalar(value, dtype):
+    """Cast a scalar to a type, so that it does not promote the arrays it is combined with
+
+    Arrays are returned unchanged.
+    """
+    return np.dtype(dtype).type(value) if np.ndim(value) == 0 else value
+
+
+def map_slabs(func, n_out, arrays, slab):
+    """Apply a function to slabs of points, converted to double precision
+
+    The temporaries of the function then have the size of a slab and not of the arrays,
+    and stay in the cache.
+
+    Parameters
+    ----------
+    func: callable
+        Function of the slabs ``(nt, nslab)`` that returns an array ``(n_out, nslab)``
+    n_out: int
+        Number of rows of the result of `func`
+    arrays: list of array_like
+        Arrays ``(nt, ns)`` in any type, that are sliced along their last dimension
+    slab: int
+        Number of points of a slab
+
+    Returns
+    -------
+    numpy.ndarray
+        Results of the slabs, of shape ``(n_out, ns)`` and double precision
+    """
+    out = np.empty((n_out, arrays[0].shape[1]))
+    for start in range(0, out.shape[1], slab):
+        part = slice(start, start + slab)
+        out[:, part] = func(*(np.asarray(a[:, part], dtype="d") for a in arrays))
+    return out
+
+
+def call_astype(func, arr, dtype, **kwargs):
+    """Call a function on an array, as a numpy one, and convert its result to a type
+
+    It is made for the block functions of dask arrays, with :func:`functools.partial`.
+    The conversion copies the result only if its type is different.
+    """
+    return func(np.asarray(arr), **kwargs).astype(dtype, copy=False)
+
+
 def as_float_array(arr):
     """Convert input to at least 1D float array, useful for numba accelerated functions
 
@@ -117,8 +222,9 @@ def view_along_axis(arr, axis):
 
     ``nouter`` is the product of the sizes of the axes before `axis`,
     ``n`` the size along `axis` and ``ninner`` the product of the sizes of the axes
-    after it. This is a view of C-contiguous arrays, and a copy otherwise.
-    It lets numba kernels work along an axis without moving it.
+    after it. This is a view whenever the axes before and after `axis` can be merged
+    with their strides, as for C-contiguous arrays, transposed ones and broadcasted ones,
+    and a copy otherwise. It lets numba kernels work along an axis without moving it.
 
     Parameters
     ----------
@@ -137,9 +243,8 @@ def view_along_axis(arr, axis):
     arr = np.asarray(arr)
     axis = axis % arr.ndim
     shape = arr.shape
-    return np.ascontiguousarray(arr).reshape(
-        int(np.prod(shape[:axis])), shape[axis], int(np.prod(shape[axis + 1 :]))
-    )
+    new_shape = (int(np.prod(shape[:axis])), shape[axis], int(np.prod(shape[axis + 1 :])))
+    return arr.reshape(new_shape)  # a view unless the axes cannot be merged with their strides
 
 
 def broadcast_along_axis(*arrays, axis=-1):
@@ -152,9 +257,10 @@ def broadcast_along_axis(*arrays, axis=-1):
     broadcasted sizes ``nouter`` and ``ninner``. Numba kernels can then loop on
     ``nouter * ninner`` columns and index the arrays with modulos.
 
-    The arrays are not copied when they are C-contiguous and when the axes
-    before `axis` are either all broadcasted or not at all, and the same
-    for the axes after `axis`. They are broadcasted with a copy otherwise.
+    The arrays are not copied when the axes before `axis` can be merged with their strides
+    and are either all broadcasted or not at all, and the same for the axes after `axis`,
+    which is the case of C-contiguous and of transposed arrays.
+    They are broadcasted with a copy otherwise.
 
     Parameters
     ----------
@@ -273,8 +379,8 @@ def csr_spmm_skipna_unified(
     full_wdata  : float64[nnz]   weights for the no-NaN path
     core_wdata  : float64[nnz]   weights for the NaN fallback (same as full_wdata for non-bicubic)
     core_offsets: int64[n_core]  intra-row offsets; EMPTY_OFFSETS → use all entries
-    X           : float64[n_src, K]  C-contiguous
-    out         : float64[n_dst, K]  pre-allocated, overwritten in place
+    X           : float32 or float64[n_src, K]  C-contiguous
+    out         : same type as X, [n_dst, K]  pre-allocated, overwritten in place
     na_thres    : float
     """
     n_dst = indptr.shape[0] - 1

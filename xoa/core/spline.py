@@ -356,9 +356,9 @@ def bilinear_frac(j_base, i_base, frac_a, frac_b, X, nx_src, out, skipna, na_thr
     ----------
     j_base, i_base : (n_dst,) int64  SW corner; j_base=-1 → NaN output
     frac_a, frac_b : (n_dst,) float64
-    X              : (n_src, K) float64
+    X              : (n_src, K) float32 or float64
     nx_src         : int
-    out            : (n_dst, K) float64  filled in-place
+    out            : (n_dst, K) same type as X, filled in-place
     skipna         : bool
     na_thres       : float
     periodic       : bool  columns are wrapped around, like in a global grid
@@ -446,9 +446,9 @@ def bicubic_frac(
     j_base, i_base : (n_dst,) int64  cell anchoring the 4x4 stencil;
                       j_base=-1 → NaN output
     frac_a, frac_b : (n_dst,) float64
-    X              : (n_src, K) float64
+    X              : (n_src, K) float32 or float64
     ny_src, nx_src : int
-    out            : (n_dst, K) float64  filled in-place
+    out            : (n_dst, K) same type as X, filled in-place
     skipna         : bool
     na_thres       : float
     bias, tension  : float  Hermite parameters (default 0)

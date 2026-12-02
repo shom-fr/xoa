@@ -37,6 +37,8 @@ from . import misc as xmisc
 from . import stats as xstats
 from .core import dyn as cdyn
 from .core import modes as cmodes
+from .core import num as cnum
+from .parallel import apply_ufunc_ctl
 
 SEA_LEVEL_VARIANTS = xmisc.Choices(
     {
@@ -384,21 +386,20 @@ def _apply_kinematics_(func, nout, u, v, dx, dy, z, names, long_names, units):
         out_dims = [zdim] + hdims
         in_dims = [out_dims] * 2 + in_dims[2:] + [out_dims]
         args.append(z)
-    res = xr.apply_ufunc(
+    res = apply_ufunc_ctl(
         func,
         *args,
         join="override",
         input_core_dims=in_dims,
         output_core_dims=[out_dims] * nout,
-        dask="parallelized",
         output_dtypes=[float] * nout,
-        dask_gufunc_kwargs={"allow_rechunk": True},
     )
     if nout == 1:
         res = (res,)
     out = []
     for da, name, long_name, unit in zip(res, names, long_names, units):
-        out.append(xcoords.set_name_attrs(da.transpose(*u.dims), u, name, long_name, unit))
+        da = da.transpose(*u.dims).astype(cnum.get_float_dtype(u, v), copy=False)
+        out.append(xcoords.set_name_attrs(da, u, name, long_name, unit))
     return out[0] if nout == 1 else tuple(out)
 
 
@@ -628,7 +629,7 @@ def get_geos(ssh, dx=None, dy=None):
     lon, lat = xgrid.get_lonlat_2d(ssh)
     corio = get_coriolis(lat)
     core_dims = [ydim, xdim]
-    ug, vg = xr.apply_ufunc(
+    ug, vg = apply_ufunc_ctl(
         cdyn.geos,
         ssh,
         dx,
@@ -639,9 +640,7 @@ def get_geos(ssh, dx=None, dy=None):
         + [core_dims if np.ndim(d) else [] for d in (dx, dy)]
         + [core_dims],
         output_core_dims=[[ydim, xdim]] * 2,
-        dask="parallelized",
         output_dtypes=[float] * 2,
-        dask_gufunc_kwargs={"allow_rechunk": True},
     )
     out = []
     for da, name, long_name in zip(
@@ -649,7 +648,8 @@ def get_geos(ssh, dx=None, dy=None):
         ("ugeos", "vgeos"),
         ("Zonal geostrophic current", "Meridional geostrophic current"),
     ):
-        out.append(xcoords.set_name_attrs(da.transpose(*ssh.dims), ssh, name, long_name, "m s-1"))
+        da = da.transpose(*ssh.dims).astype(cnum.get_float_dtype(ssh), copy=False)
+        out.append(xcoords.set_name_attrs(da, ssh, name, long_name, "m s-1"))
     return tuple(out)
 
 
@@ -734,7 +734,7 @@ def get_cyclogeos(
     ug, vg = get_geos(ssh, dx=dx, dy=dy)
     corio = get_coriolis(xgrid.get_lonlat_2d(ssh)[1])
     core_dims = [ydim, xdim]
-    uc, vc = xr.apply_ufunc(
+    uc, vc = apply_ufunc_ctl(
         cdyn.cyclogeos,
         ug,
         vg,
@@ -746,9 +746,7 @@ def get_cyclogeos(
         + [core_dims if np.ndim(d) else [] for d in (dx, dy)]
         + [core_dims],
         output_core_dims=[core_dims] * 2,
-        dask="parallelized",
         output_dtypes=[float] * 2,
-        dask_gufunc_kwargs={"allow_rechunk": True},
         kwargs={
             "terms": terms,
             "smooth": smooth,
@@ -764,7 +762,8 @@ def get_cyclogeos(
         ("ucgeos", "vcgeos"),
         ("Zonal cyclogeostrophic current", "Meridional cyclogeostrophic current"),
     ):
-        out.append(xcoords.set_name_attrs(da.transpose(*ssh.dims), ssh, name, long_name, "m s-1"))
+        da = da.transpose(*ssh.dims).astype(cnum.get_float_dtype(ssh), copy=False)
+        out.append(xcoords.set_name_attrs(da, ssh, name, long_name, "m s-1"))
     return tuple(out)
 
 
@@ -931,7 +930,7 @@ class VerticalModes:
         if self.zrange is not None:
             zmin, zmax = sorted(self.zrange)
 
-        modes, c, dz = xr.apply_ufunc(
+        modes, c, dz = apply_ufunc_ctl(
             cmodes.vertical_modes,
             n2,
             z,
@@ -945,9 +944,8 @@ class VerticalModes:
                 "n2min": n2min,
             },
             join="override",
-            dask="parallelized",
             output_dtypes=[float] * 3,
-            dask_gufunc_kwargs={"output_sizes": {"mode": nmodes}, "allow_rechunk": True},
+            dask_gufunc_kwargs={"output_sizes": {"mode": nmodes}},
         )
         specs = (
             (modes, "vmodes", "Vertical modes", "1"),
@@ -956,7 +954,7 @@ class VerticalModes:
         )
         out = []
         for da, name, long_name, units in specs:
-            da = _mode_dims_(da, n2)
+            da = _mode_dims_(da, n2).astype(cnum.get_float_dtype(n2), copy=False)
             if "mode" in da.dims:
                 da = da.assign_coords(mode=np.arange(nmodes))
             out.append(xcoords.set_name_attrs(da, n2, name, long_name, units))
@@ -1004,7 +1002,7 @@ class VerticalModes:
         recomp
         """
         modes = self.modes if nmodes is None else self.modes.isel(mode=slice(0, nmodes))
-        amps = xr.apply_ufunc(
+        amps = apply_ufunc_ctl(
             cmodes.project,
             da,
             modes,
@@ -1012,13 +1010,10 @@ class VerticalModes:
             input_core_dims=[[self.zdim], ["mode", self.zdim], [self.zdim]],
             output_core_dims=[["mode"]],
             join="override",
-            dask="parallelized",
             output_dtypes=[float],
-            dask_gufunc_kwargs={
-                "output_sizes": {"mode": modes.sizes["mode"]},
-                "allow_rechunk": True,
-            },
+            dask_gufunc_kwargs={"output_sizes": {"mode": modes.sizes["mode"]}},
         )
+        amps = amps.astype(cnum.get_float_dtype(da, modes), copy=False)
         amps = amps.assign_coords(mode=modes.mode.values)
         amps = _mode_dims_(amps, da)
         amps = xcoords.copy_coord_attrs(amps, da)
@@ -1060,18 +1055,16 @@ class VerticalModes:
                 raise ValueError(f"The modes {missing} are not available in the amplitudes")
             amps = amps.where(amps.mode.isin(wanted), 0.0)
         basis = self.modes.sel(mode=available)
-        rec = xr.apply_ufunc(
+        rec = apply_ufunc_ctl(
             cmodes.reconstruct,
             amps,
             basis,
             input_core_dims=[["mode"], ["mode", self.zdim]],
             output_core_dims=[[self.zdim]],
             join="override",
-            dask="parallelized",
             output_dtypes=[float],
-            dask_gufunc_kwargs={"allow_rechunk": True},
         )
-        rec = _mode_dims_(rec, self.n2)
+        rec = _mode_dims_(rec, self.n2).astype(cnum.get_float_dtype(amps, basis), copy=False)
         rec = xcoords.copy_coord_attrs(rec, amps)
         rec.name = "recomp"
         rec.attrs = {

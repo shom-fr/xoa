@@ -26,7 +26,7 @@ import numpy as np
 from ..exceptions import xoa_warn
 from .geo import closest_point_fast, diff_lon, normalize_longitudes, relative_cell_coords
 from .grid import check_grid_type, is_periodic_lon
-from .num import EPSILON, as_float_array, broadcast_along_axis
+from .num import EPSILON, as_float_array, broadcast_along_axis, get_kernel_dtype
 from .spline import (
     bicubic_frac,
     bilinear_frac,
@@ -568,7 +568,7 @@ def interp_transect(
 
     Parameters
     ----------
-    data : (nt_src, K, n_src) float64
+    data : (nt_src, K, n_src) float32 or float64
         Source data; K = product of extra dims (e.g. depth levels collapsed),
         n_src = ny_src * nx_src (spatial grid flattened in C order).
     j_base : (n_dst,) int64
@@ -604,14 +604,14 @@ def interp_transect(
 
     Returns
     -------
-    (K, n_dst) float64
+    (K, n_dst) same type as data
     """
     n_dst = j_base.shape[0]
     K = data.shape[1]
     nan = np.nan
     na_threshold = min(max(1.0 - na_thres, EPSILON), 1.0 - EPSILON)
 
-    out = np.full((K, n_dst), nan)
+    out = np.full((K, n_dst), nan, dtype=data.dtype)
 
     for dst_idx in numba.prange(n_dst):
         j0 = j_base[dst_idx]
@@ -997,7 +997,7 @@ class XYInterpolator:
         if self._j_base is None:
             self.compute_weights()
 
-        data = np.asarray(data, dtype=np.float64)
+        data = np.asarray(data, dtype=get_kernel_dtype(data))
         ny_src, nx_src = self.src_grid['lon'].shape
         if data.shape[-2:] != (ny_src, nx_src):
             raise ValueError(
@@ -1010,7 +1010,7 @@ class XYInterpolator:
 
         mask = self.src_grid.get('mask') if skipna else None
         X = get_source_matrix(data, mask)  # (n_src, K)
-        out = np.empty((n_dst, K), dtype=np.float64)
+        out = np.empty((n_dst, K), dtype=data.dtype)
 
         if self.method == 'bilinear':
             bilinear_frac(
@@ -1056,7 +1056,7 @@ class XYInterpolator:
 
         Parameters
         ----------
-        data : (nt, ..., ny_src, nx_src) float64
+        data : (nt, ..., ny_src, nx_src) float32 or float64
             Source data with time as the leading axis.
         src_times : (nt,) float64
             Source time coordinates, monotonically increasing (same units as
@@ -1080,7 +1080,7 @@ class XYInterpolator:
         if self._j_base is None:
             self.compute_weights()
 
-        data = np.asarray(data, dtype=np.float64)
+        data = np.asarray(data, dtype=get_kernel_dtype(data))
         ny_src, nx_src = self.src_grid['lon'].shape
         src_times = np.ascontiguousarray(src_times, dtype=np.float64)
         nt = len(src_times)

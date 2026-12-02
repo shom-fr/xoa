@@ -3,6 +3,7 @@ Test the :mod:`xoa.core.tide` module
 """
 
 import numpy as np
+import pytest
 
 from xoa.core import tide as ctide
 
@@ -39,6 +40,24 @@ def test_ssh_solve_predict_roundtrip():
     np.testing.assert_allclose(np.cos(phase_), np.cos(phase), atol=1e-8)
 
 
+@pytest.mark.parametrize("uncertainty", [False, True])
+def test_analyse_ssh_by_slabs(uncertainty):
+    rng = np.random.default_rng(1)
+    t = np.arange(300) * 3600.0
+    omega = 2 * np.pi / (np.array([12.42, 24.0]) * 3600)
+    A = ctide.design_matrix(t, omega)
+    Ai = ctide.design_matrix_pinv(A)
+    h = rng.standard_normal((300, 50)).astype("f4")
+    h[:, 7] = np.nan  # land
+    full = ctide.analyse_ssh(A, Ai, h, uncertainty, slab=50)
+    slabs = ctide.analyse_ssh(A, Ai, h, uncertainty, slab=7)
+    assert full.shape == (1 + (4 if uncertainty else 2) * 2, 50) and full.dtype == "d"
+    np.testing.assert_allclose(full, slabs, rtol=1e-12, atol=1e-14)
+    h0, amp, phase = ctide.solve_ssh(Ai, h.astype("d"))
+    np.testing.assert_allclose(full[:5], np.vstack([h0[None], amp, phase]))
+    assert np.isnan(full[:, 7]).all()
+
+
 def test_rotary_ellipse_roundtrip():
     smaj, smin, incl, phase = 0.8, -0.3, 0.4, 1.1
     wp, wm = ctide.rotary_components(smaj, smin, incl, phase)
@@ -68,3 +87,20 @@ def test_astronomical_args():
     t = float(np.datetime64("2024-01-01", "s").astype(float))
     s, h, p, N, Np, _ = ctide.astronomical_args(t)
     np.testing.assert_allclose([s, h, p, Np], [156.019, 280.158, 339.86, 339.123], atol=0.05)
+
+
+def test_analyse_currents_by_slabs_and_nans():
+    rng = np.random.default_rng(2)
+    t = np.arange(300) * 3600.0
+    omega = 2 * np.pi / (np.array([12.42, 24.0]) * 3600)
+    Mi = ctide.design_matrix_currents_pinv(ctide.design_matrix_currents(t, omega))
+    u, v = (rng.standard_normal((300, 20)).astype("f4") for _ in range(2))
+    ref = np.vstack([r[None] if r.ndim == 1 else r for r in ctide.solve_currents(Mi, u, v)])
+    out = ctide.analyse_currents(Mi, u, v, slab=7)
+    assert out.shape == (2 + 4 * 2, 20) and out.dtype == "d"
+    np.testing.assert_allclose(out, ref, rtol=1e-10, atol=1e-12)
+    u[3, 4] = v[:, 9] = np.nan  # a gap and a land point: NaN, the others are unchanged
+    out = ctide.analyse_currents(Mi, u, v, slab=7)
+    assert np.isnan(out[:, [4, 9]]).all()
+    keep = np.setdiff1d(np.arange(20), [4, 9])
+    np.testing.assert_allclose(out[:, keep], ref[:, keep], rtol=1e-10, atol=1e-12)

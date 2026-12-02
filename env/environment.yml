@@ -17,4 +17,5 @@ dependencies:
   - python>=3.10
   - pooch
   - scipy
+  - threadpoolctl
   - xarray>=2024.6

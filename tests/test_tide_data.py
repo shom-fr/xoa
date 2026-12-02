@@ -208,3 +208,13 @@ def test_nodal_corrections_vs_schureman(date):
     f, u = xtide.nodal_corrections(t, list(ref))
     np.testing.assert_allclose(f, [v[0] for v in ref.values()], atol=0.01)
     np.testing.assert_allclose(np.rad2deg(u), [v[1] for v in ref.values()], atol=0.5)
+
+
+def test_nodal_modulation():
+    t_ref = 1.7e9
+    t = t_ref + np.arange(0, 5 * 86400, 3600.0)
+    f_ref, u_ref, fr, du = xtide.nodal_modulation(["M2", "K1"], t, t_ref, 86400.0)
+    assert fr.shape == du.shape == (2, t.size)
+    np.testing.assert_allclose(fr[:, 0], 1, atol=1e-12)
+    np.testing.assert_allclose(du[:, 0], 0, atol=1e-12)
+    assert xtide.nodal_modulation(["M2"], t, t_ref, None)[2:] == (None, None)

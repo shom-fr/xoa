@@ -564,6 +564,22 @@ class TestInterpTransect:
 
 
 class TestXYInterpolatorInterpWithTime:
+    @pytest.mark.parametrize("method", ["bilinear", "bicubic"])
+    def test_keeps_float32(self, method):
+        src = _make_src_grid()
+        nt = 8
+        data32 = _make_timed_data(src, nt).astype("f4")
+        src_times = np.arange(nt, dtype=np.float64)
+        n_pts = 20
+        interp = XYInterpolator(
+            src, np.linspace(-8.0, -3.0, n_pts), np.linspace(41.5, 44.5, n_pts), method
+        )
+        dst_times = np.linspace(0.5, nt - 1.5, n_pts)
+        out64 = interp.interp_with_time(data32.astype("f8"), src_times, dst_times)
+        out32 = interp.interp_with_time(data32, src_times, dst_times)
+        assert out64.dtype == "f8" and out32.dtype == "f4"
+        np.testing.assert_array_equal(out32, out64.astype("f4"))
+
     def test_linear_field_bilinear_exact(self):
         """f = lon + lat + t must be reproduced exactly (bilinear XY + linear T)."""
         src = _make_src_grid()
@@ -1207,3 +1223,17 @@ class TestLongitudeWrapping:
         out = XYRegridder(src, dst, "conservative").regrid(data)
         assert not np.isnan(out).any()
         np.testing.assert_allclose(out, _exact(dst["lon"], dst["lat"]), atol=1e-2)
+
+
+@pytest.mark.parametrize("method", ["bilinear", "bicubic"])
+def test_xy_interp_keeps_float32(method):
+    src = _make_src_grid()
+    data = _make_data(src)
+    data[0, 0] = np.nan
+    data32 = data.astype("f4")
+    interp = XYInterpolator(src, np.linspace(-8.0, -2.0, 20), np.linspace(41.0, 45.0, 20), method)
+    for skipna in (False, True):
+        out64 = interp.interp(data32.astype("f8"), skipna=skipna)
+        out32 = interp.interp(data32, skipna=skipna)
+        assert out64.dtype == "f8" and out32.dtype == "f4"
+        np.testing.assert_array_equal(out32, out64.astype("f4"))

@@ -22,15 +22,34 @@ with numpy and dask arrays, and how to choose the dask scheduler.
     from xoa import grid
     from xoa.core import num
 
-The working dimension is kept in place
+The short version
+=================
+
+- Open your data with dask chunks along the dimensions that are **not** the working ones, like
+  ``time`` and ``depth``, to get blocks of 100 to 500 MB. Never split the dimension a function works
+  along (``z`` for a vertical interpolation, ``time`` for a tidal analysis, the horizontal
+  dimensions for a regridding): it is merged into one chunk otherwise, which costs memory.
+- The memory is about ``num_workers`` times the size of a block, input and output. The default is
+  2 workers: use 1 to save memory, or more only if reading and writing the files dominate.
+- The numba and BLAS threads of a kernel are shared among the kernels that run at the same time:
+  the defaults need no tuning. Set them with :class:`~xoa.core.parallel.ParallelControl` or the
+  ``parallel`` options, see :ref:`indepth.performance.control`.
+- The order of the dimensions does not change the results. A working dimension that is already the
+  last one, like ``y, x`` for a horizontal regridding, is the fastest: otherwise the blocks are
+  transposed and copied, which takes 1.5 to 3.6 times longer for a vertical interpolation or a tidal
+  analysis, see :ref:`indepth.performance.measures`. Put it last, like ``(..., time, y, x, z)``, when it matters.
+- The types are kept: ``float32`` in, ``float32`` out.
+
+The working dimension is the last axis
 ======================================
 
-:func:`xarray.apply_ufunc` moves the working dimension, also called the core dimension,
-to the end, which transposes the arrays and often copies them.
-The numba kernels of xoa rather keep it in place: an array of shape
-``(nt, nz, ny, nx)`` is viewed as ``(nouter, nz, ninner)`` with
-``nouter = nt`` and ``ninner = ny * nx``, which is a reshape without a copy.
-The kernels then loop in parallel on the ``nouter * ninner`` columns.
+The blocks that :func:`xarray.apply_ufunc` gives to a function have the working dimension, also
+called the core dimension, as the last axis: a ``(nt, nz, ny, nx)`` array is transposed to
+``(nt, ny, nx, nz)``, a view that is copied by the kernels that need contiguous data.
+The numba kernels of xoa work on any axis: they view the arrays as ``(nouter, n, ninner)`` with
+:func:`xoa.core.num.broadcast_along_axis`, ``ninner`` being 1 for the last axis, and a view is
+a reshape without a copy when the strides allow it. The kernels then loop in parallel on the
+``nouter * ninner`` columns.
 
 The other arrays, like the coordinates, may have only some of the dimensions.
 :func:`xoa.core.num.broadcast_along_axis` views them as ``(mouter, n, minner)``,
@@ -46,7 +65,8 @@ where ``mouter`` and ``minner`` are 1 or the full sizes, so that a depth of dime
     [view.shape for view in views]
 
 At the xarray level, :func:`xoa.grid.map_along_dim` gives the arrays to such a function
-with all the dimensions in the same order, and processes the dask arrays block by block:
+with the working dimension last and all the other dimensions in the same order, and processes
+the dask arrays block by block with :func:`xoa.parallel.apply_ufunc_ctl`:
 
 .. ipython:: python
 
@@ -58,7 +78,9 @@ with all the dimensions in the same order, and processes the dask arrays block b
 
 This is used by :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`,
 :func:`xoa.interp.isoslice` and :func:`xoa.thermdyn.get_n2`.
-The tidal analyses, predictions and diagnostics of :mod:`xoa.tide` use it too, with the time dimension kept in place.
+The tidal analyses, predictions and diagnostics of :mod:`xoa.tide` use it too.
+The result has the type of the data, ``float32`` for ``float32``, also when the function
+returns another type.
 
 Dask arrays
 ===========
@@ -86,6 +108,31 @@ like ``chunks={"time": 1, "y": 500, "x": 500}``, but never ``z`` here.
 The memory is then about the number of blocks processed at the same time,
 times the size of an input block and of an output block.
 
+Which functions work block by block
+-----------------------------------
+
+.. list-table::
+    :header-rows: 1
+    :widths: 40 20 40
+
+    * - Functions
+      - Working dimensions
+      - Memory of a block
+    * - :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`, :func:`xoa.interp.isoslice`,
+        :func:`xoa.thermdyn.get_n2`
+      - the vertical one
+      - about the input and the output
+    * - :meth:`xoa.regrid.Regridder.regrid`, :meth:`xoa.interp.Interpolator.interp`,
+        :meth:`xoa.interp.Interpolator.interp_with_time`
+      - the horizontal ones
+      - the input and the output, plus copies of the block made by the kernels
+    * - :func:`xoa.tide.harmonic_analysis` and its variants
+      - time
+      - the input, plus the coefficients: the kernels work on slabs of 64 points
+    * - :func:`xoa.tide.harmonic_predict` and its variants
+      - constituents
+      - the output, which is much larger than the coefficients
+
 Threads or processes?
 ---------------------
 
@@ -95,45 +142,91 @@ really run in parallel.
 With processes, each worker imports numpy, numba and xarray again, and the blocks are
 copied between the processes: in our tests, it was slower and used four times more memory.
 
+.. _indepth.performance.control:
+
 Speed or memory
 ---------------
 
-With the ``threads`` scheduler, ``num_workers`` is the number of dask threads, which is
-the number of blocks processed at the same time, hence the memory. The number of numba
-threads, set with :func:`numba.set_num_threads`, is the number of threads of the
-``prange`` loops of the kernel, which is the parallelism within a block:
+Three settings share the cpus and the memory, and are gathered in
+:class:`xoa.core.parallel.ParallelControl`:
+
+``num_workers``
+    The number of dask threads, hence of blocks processed at the same time and of
+    input blocks in memory. It is the main memory setting.
+``num_kernels``
+    The number of numba kernels that run at the same time. It bounds the output and
+    temporary arrays of the kernels, and cannot exceed ``num_workers``.
+``num_threads``
+    The number of threads inside each kernel, for numba (the ``prange`` loops) and for
+    the BLAS library of numpy and scipy (the linear algebra of the tidal analysis).
+    It is the parallelism within a block.
 
 .. figure:: _static/dask-threads.png
     :width: 70%
     :alt: Dask threads take blocks, and numba threads compute inside each of them
 
-    With ``num_workers=2`` and ``numba.set_num_threads(4)``: 2 dask threads take 2 blocks
+    With ``num_workers=2`` and ``num_threads=4``: 2 dask threads take 2 blocks
     at the same time, and 4 numba threads compute in each of them, so 8 cpus are used.
     The other blocks wait for a free dask thread.
 
+Without a control, each dask worker would run its kernel with all the numba threads,
+which oversubscribes the cpus. The blocks of :func:`xoa.grid.map_along_dim`, hence those
+of the vertical regridding, the interpolations and the tidal analyses, always run under
+the active control. The default is 2 workers, as many kernels as workers (automatic) and the cpus divided by
+the number of kernels for the threads (automatic). ``0`` means automatic for the workers too:
+half of the cpus, at most 4.
+
 .. code-block:: python
 
-    import dask
-    import numba
+    from xoa.core.parallel import ParallelControl
 
-    # Lowest memory: one block at a time, with all the numba threads inside
-    with dask.config.set(scheduler="synchronous"):
+    # Lowest memory: one block at a time, with all the threads inside
+    with ParallelControl(num_workers=1, num_kernels=1, num_threads=0):
         temp.to_netcdf("temp.nc")
 
-    # A compromise: 2 blocks at a time, with 4 numba threads each
-    numba.set_num_threads(4)
-    with dask.config.set(scheduler="threads", num_workers=2):
+    # A compromise: 2 blocks at a time, with 4 threads each
+    with ParallelControl(num_workers=2, num_kernels=2, num_threads=4):
         temp.to_netcdf("temp.nc")
 
-    # Fastest: as many blocks as cpus, and the most memory
-    temp.to_netcdf("temp.nc")
+The number of workers is set with the dask configuration while the context is active,
+so the computation must happen inside the ``with`` block. The numbers of kernels and threads
+stay attached to the graph. The same settings are the options of the ``parallel`` section,
+that are used when no control is active, set in the configuration file or with
+:func:`xoa.set_options`:
 
-More dask workers do not speed up the computation itself, since the numba kernels
-already use all the cpus: in the figures below, one block at a time is as fast as 8 workers.
-They are useful when the data are read from and written to files, which often takes
-most of the time: the input and output of some blocks then overlap the computation of
-others, at the cost of more blocks in memory. So start with one block at a time, and
-increase ``num_workers`` only if the input and output dominate.
+.. code-block:: python
+
+    xoa.set_options("parallel", num_workers=2, num_kernels=1, num_threads=4)
+
+They are also read from the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and ``XOA_NUM_THREADS``
+environment variables when xoa loads its options, which is handy for a job script:
+
+.. code-block:: bash
+
+    XOA_NUM_WORKERS=1 XOA_NUM_THREADS=8 python process.py
+
+A command line script gets the same settings as options with
+:func:`xoa.parallel.add_parallel_arguments`, which adds ``--num-workers``, ``--num-kernels``
+and ``--num-threads`` to an :class:`argparse.ArgumentParser`, and
+:func:`xoa.parallel.get_control_from_args`, which makes the control of the parsed arguments:
+
+.. code-block:: python
+
+    parser = argparse.ArgumentParser()
+    add_parallel_arguments(parser)
+    args = parser.parse_args()
+    with get_control_from_args(args):
+        temp.to_netcdf("temp.nc")
+
+More dask workers do not speed up the kernels themselves, since the threads of a kernel
+already use the cpus, but they overlap the reading and writing of the files and the Python
+parts of some blocks with the computation of others, at the cost of more blocks in memory.
+In our tests, 2 workers instead of 1 saved 0 to 40 % of the time depending on the function (the
+most for the tidal analysis, the least for the horizontal regridding), and 4 workers saved at most
+15 % more, at twice the memory: that is why the default is 2. Use 1 when the memory is the limit.
+
+On a machine with hyper-threading, ``num_kernels * num_threads`` should be about the number
+of physical cores, since two threads of a core do not compute twice as fast.
 
 The numba threading layer
 -------------------------
@@ -141,33 +234,94 @@ The numba threading layer
 Several dask threads may call the parallel numba kernels at the same time.
 The ``workqueue`` threading layer of numba does not support it, unlike the ``omp``
 and ``tbb`` ones, which are used when OpenMP or TBB are available.
-Check it with :func:`numba.threading_layer` after a first computation, and see
+A control that allows several kernels refuses the ``workqueue`` layer.
+Check the layer with :func:`numba.threading_layer` after a first computation, and see
 the `numba documentation <https://numba.readthedocs.io/en/stable/user/threading-layer.html>`_
 to select one.
 
-Some figures
-============
+.. _indepth.performance.measures:
 
-Vertical interpolation of a ``(16, 40, 300, 400)`` array of 614 MB from sigma levels
-to 50 fixed depths with :func:`xoa.regrid.regrid1d`, on 8 cpus, compared to the former
-implementation with :func:`xarray.apply_ufunc`:
+What was measured
+=================
+
+All the figures come from a single machine, hot file caches and synthetic data, one
+run each: they give orders of magnitude, not guarantees.
+
+The blocks of :func:`xarray.apply_ufunc` have the working dimension last. When it is not the
+last one in the data, the block is a transposed view that the kernel copies. Kernels written for
+the two layouts, on ``float32`` arrays and dask blocks, show the time with the working dimension
+last divided by the time with the working dimension left in place:
 
 .. list-table::
     :header-rows: 1
 
-    * - Mode
-      - Speed up
-      - Memory
-    * - numpy
-      - 1.4 to 1.6
-      - halved: only the output is allocated
-    * - dask, one block at a time
-      - 1.9 to 2.1
-      - same
-    * - dask, 8 workers
-      - 1.8 to 2.0
-      - same
+    * - Working dimension and order
+      - Time, small arrays
+      - Time, 0.8 to 3.2 GB
+    * - ``z`` of ``(t, z, y, x)``, interpolation or running mean
+      - 1.6 to 1.8
+      - 1.6 to 2.4
+    * - time first, tidal analysis
+      - 1.0 to 2.7
+      - 1.6 to 3.6, with a block of memory in more
+    * - ``y, x`` of ``(y, x, t, z)``, horizontal regridding
+      - 1.5 to 6
+      - 1.6 to 5.7
+    * - ``y, x`` of ``(t, z, y, x)``, horizontal regridding
+      - 0.5 to 0.9
+      - not measured
+    * - constituents first, tidal prediction
+      - 0.5 to 1.2
+      - 0.5 to 1.4
+
+The cost does not depend on the kernel, but on the copy of the block, which grows with its size:
+smaller blocks, like tiles of a few lines for the tidal analysis, reduce it. A working dimension that
+is already the last one costs nothing.
 
 With depths that don't have the time dimension, :func:`xoa.interp.isoslice` is
 5 times faster with numpy, since the depths are no longer broadcasted to the shape
 of the data, which also saves the memory of a copy of the data.
+
+The tidal analysis of a ``(8760, 302, 302)`` ``float32`` series of 3.2 GB, in blocks of 50 lines
+and with 8 cpus, processes the points by slabs of 64 (:func:`xoa.core.tide.analyse_ssh`),
+which keeps the temporaries of the kernel in the cache:
+
+Time is the last dimension for 1 worker and 8 threads: 70.9 s before and 12.3 s after, since
+the kernel is called once on all the points instead of once per point.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Workers
+      - Time
+      - Memory
+    * - 1, before
+      - 18.3 s
+      - 4.7 GB
+    * - 1, slabs
+      - 10.3 s
+      - 0.5 GB
+    * - 2, before
+      - 10.5 s
+      - 8.9 GB
+    * - 2, slabs
+      - 8.2 s
+      - 1.1 GB
+
+The horizontal regridding of a ``(16, 50, 502, 502)`` ``float32`` array of 800 MB to a
+600 x 600 grid with the bilinear method, in blocks of 4 times and 25 levels:
+
+.. list-table::
+    :header-rows: 1
+
+    * - Workers and threads
+      - Before: loaded as a whole
+      - Block by block
+    * - 1 and 1
+      - 15.1 s, 6.1 GB
+      - 13.6 s, 0.9 GB
+    * - 2 and 4
+      - 9.5 s, 6.2 GB
+      - 6.9 s, 1.4 GB
+
+With the dimensions in another order, like ``(y, x, time, z)``, the blocks are 6 to 8 % slower.

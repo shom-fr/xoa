@@ -34,6 +34,7 @@ from .core.regrid import XYRegridder as CoreXYRegridder
 
 # Backward compat
 from .interp import grid2loc, isoslice  # noqa
+from .parallel import apply_along_dims
 
 # %% 1D
 
@@ -142,9 +143,8 @@ def regrid1d(
     When they both have a ``positive`` attribute, like a depth that is positive down
     and a ``z`` that is positive up, the input coordinate is negated
     if they differ.
-    The dimension is kept in place with :func:`xoa.grid.map_along_dim`, so the arrays
-    are not transposed, and dask arrays are processed by blocks: only the working
-    dimension must be a single chunk.
+    The function is applied with :func:`xoa.grid.map_along_dim`, which processes dask
+    arrays by blocks: only the working dimension must be a single chunk.
     The core computation is performed by the numba-accelerated routines
     of :mod:`xoa.core.regrid`.
 
@@ -314,7 +314,7 @@ def regrid1d(
             )
         func_kwargs.update(drop_na=drop_na, maxgap=maxgap)
 
-    # Apply along the dimension, which is kept in place
+    # Apply along the dimension
     da_out = xgrid.map_along_dim(
         getattr(regrid, func_name),
         da,
@@ -592,7 +592,7 @@ class Regridder:
             cr._nb_wdata = ds["wdata"].values.astype(np.float64, copy=False)
             cr.weights = CsrMatrix(cr._nb_indptr, cr._nb_indices, cr._nb_wdata, (n_dst, n_src))
 
-    def regrid(self, src_ds, dst_time=None, skipna=False, na_thres=1.0):
+    def regrid(self, src_ds, dst_time=None, skipna=False, na_thres=1.0, dtype=None):
         """Regrid a dataset or data array horizontally, and optionally in time
 
         Parameters
@@ -607,25 +607,28 @@ class Regridder:
             Skip NaN values
         na_thres: float
             Threshold for NaN handling
+        dtype: numpy.dtype, None
+            Type of the result, which defaults to the floating type of the data
 
         Return
         ------
         xarray.Dataset, xarray.DataArray
             Regridded data. Dimensions other than the horizontal ones are preserved.
         """
-        # Horizontal
-        ds_xy = xr.apply_ufunc(
-            lambda arr, **kw: self.core_regridder.regrid(np.asarray(arr), **kw),
+        # Horizontal, block by block when the data are chunked
+        if (
+            src_ds.chunks and not self.core_regridder.has_weights
+        ):  # not from the threads of the blocks
+            self.core_regridder.compute_weights()
+        ds_xy = apply_along_dims(
+            self.core_regridder.regrid,
             src_ds,
-            input_core_dims=[self.src_grid["dims"]],
-            output_core_dims=[self.dst_grid["dims"]],
-            exclude_dims=set(self.src_grid["dims"]),
-            kwargs={"skipna": skipna, "na_thres": na_thres},
-            vectorize=False,
-            dask="allowed",
-            keep_attrs=False,
-            on_missing_core_dim="copy",
-            output_dtypes=[np.float64],
+            self.src_grid["dims"],
+            self.dst_grid["dims"],
+            self.dst_grid["lon"].shape,
+            dtype=dtype,
+            skipna=skipna,
+            na_thres=na_thres,
         )
         for getter in xcoords.get_lat, xcoords.get_lon:
             coord = getter(self.ds_dst_grid)

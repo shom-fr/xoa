@@ -232,6 +232,7 @@ def vertical_modes(
     "(nz),(nm,nz),(nz)->(nm)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _project_(field, modes, dz, amps):
     nm, nz = modes.shape
@@ -291,6 +292,7 @@ def project(field, modes, dz):
     "(nm),(nm,nz)->(nz)",
     nopython=True,
     cache=NOT_CI,
+    target="parallel",
 )
 def _reconstruct_(amps, modes, out):
     nm, nz = modes.shape

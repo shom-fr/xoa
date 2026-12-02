@@ -168,6 +168,7 @@ extlinks = {
 # %% Sphinx gallery
 TUTORIALS_ORDER = [
     "plot_options",
+    "plot_parallel",
     "plot_cfgm",
     "plot_naming",
     "plot_naming_specs",

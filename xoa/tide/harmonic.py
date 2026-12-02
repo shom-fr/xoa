@@ -24,22 +24,14 @@ from .. import exceptions
 from .. import grid as xgrid
 from ..core import num as cnum
 from ..core import tide as tide_core
+from ..core import time as ctime
 from .data import (
     auto_constituents,
     equilibrium_argument,
     get_frequencies,
     get_time_dim,
-    nodal_corrections,
+    nodal_modulation,
 )
-
-
-def _to_seconds_(time_values):
-    """Time values as float64 seconds since 1970-01-01"""
-    t = np.asarray(time_values)
-    if np.issubdtype(t.dtype, np.datetime64):
-        return t.astype("datetime64[ns]").astype(np.int64) / 1e9
-    return t.astype(np.float64)
-
 
 # %% harmonic datasets
 
@@ -68,28 +60,11 @@ def _coef_dataset_(names, omega, t_ref, variables, attrs=None):
     return xr.Dataset(data_vars, coords=coords, attrs={"t_ref": float(t_ref), **(attrs or {})})
 
 
-def _map_outer_(func, arrays, axis, n_out, dtype=float):
-    """Call a ``(n, ninner)`` function on arrays viewed around an axis, without moving it
-
-    The function takes 2D arrays and returns a 2D array of ``n_out`` rows.
-    The result has the shape of the first array, with ``n_out`` along `axis`.
-    """
-    views = [cnum.view_along_axis(arr, axis) for arr in arrays]
-    shape = list(arrays[0].shape)
-    shape[axis] = n_out
-    if len(views[0]) == 1:  # no outer axes: no copy
-        return func(*(view[0] for view in views)).reshape(shape)
-    out = np.empty((views[0].shape[0], n_out, views[0].shape[2]), dtype)
-    for i in range(len(out)):
-        out[i] = func(*(view[i] for view in views))
-    return out.reshape(shape)
-
-
 def _predict_(func, ref, others, t_out, t_dim, long_name, dtype=float):
     """Evaluate a prediction kernel along the constituent dimension of coefficient arrays
 
     The kernel takes 2D coefficients arrays ``(nf, ns)`` and returns ``(nt, ns)``.
-    The time dimension replaces the constituent dimension in place, and dask arrays are
+    The time dimension replaces the constituent dimension, and dask arrays are
     processed by blocks.
     """
     if t_dim is None:
@@ -97,7 +72,7 @@ def _predict_(func, ref, others, t_out, t_dim, long_name, dtype=float):
     nt = len(t_out)
 
     def block(*arrs, axis):
-        return _map_outer_(func, arrs, axis, nt, dtype)
+        return cnum.map_last_axis(func, arrs, nt, dtype)
 
     da = xgrid.map_along_dim(
         block, ref, "constituent", *others, out_dim=t_dim, out_size=nt, dtype=dtype
@@ -142,7 +117,7 @@ class TidalHarmonic:
     """
 
     def __init__(self, t, names=None, t_dim=None, nodal=True, rayleigh_min=1.0, nodal_step=86400.0):
-        t_sec = _to_seconds_(t)
+        t_sec = ctime.to_seconds(t)
         if names is None:
             names = auto_constituents((t_sec[-1] - t_sec[0]) / 86400.0, rayleigh_min)
         self.names = list(names)
@@ -154,9 +129,7 @@ class TidalHarmonic:
         fr = du = None
         if nodal:
             self._t_ref = float(t_sec[len(t_sec) // 2])
-            self._f, self._u, fr, du = _nodal_modulation_(
-                self.names, t_sec, self._t_ref, nodal_step
-            )
+            self._f, self._u, fr, du = nodal_modulation(self.names, t_sec, self._t_ref, nodal_step)
         else:
             self._t_ref = float(t_sec[0])
             self._f = np.ones(len(self.names))
@@ -198,15 +171,17 @@ class TidalHarmonic:
         """Apply a block function along time and return the result with a ``coef`` dimension
 
         The function takes arrays ``(nt, ns)`` and returns an array ``(ncoef, ns)``.
-        The time dimension is replaced in place, and dask arrays are processed by blocks.
+        The time dimension is replaced, and dask arrays are processed by blocks.
         """
         t_dim = get_time_dim(das[0], self._t_dim)
 
+        dtype = cnum.get_float_dtype(das[0])
+
         def block(*arrs, axis):
-            return _map_outer_(func, arrs, axis, ncoef)
+            return cnum.map_last_axis(func, arrs, ncoef, dtype)
 
         return xgrid.map_along_dim(
-            block, das[0], t_dim, *das[1:], out_dim="coef", out_size=ncoef, dtype=float
+            block, das[0], t_dim, *das[1:], out_dim="coef", out_size=ncoef, dtype=dtype
         )
 
     def _split_(self, res, start, stop=None):
@@ -243,11 +218,7 @@ class TidalHarmonic:
         def block(h):
             if ok is not None:
                 h = h[ok]
-            h0, amp, phase = tide_core.solve_ssh(Ai, h)
-            out = [h0[None], amp, phase]
-            if uncertainty:
-                out.extend(tide_core.solve_ssh_uncertainty(A, Ai, h, h0, amp, phase))
-            return np.vstack(out)
+            return tide_core.analyse_ssh(A, Ai, h, uncertainty)
 
         res = self._apply_(block, 1 + (4 if uncertainty else 2) * nf, da)
         h0 = res.isel(coef=0, drop=True)
@@ -289,6 +260,9 @@ class TidalHarmonic:
                 self._split_(res, 3 * nf + 1),
                 {"long_name": "1-sigma phase uncertainty (white-noise)", "units": "rad"},
             )
+        variables = {
+            k: (v.astype(cnum.get_float_dtype(da)), attrs) for k, (v, attrs) in variables.items()
+        }
         return _coef_dataset_(
             self.names,
             self.omega,
@@ -317,8 +291,7 @@ class TidalHarmonic:
         def block(u, v):
             if ok is not None:
                 u, v = u[ok], v[ok]
-            u0, v0, smaj, smin, incl, phas = tide_core.solve_currents(Mi, u, v)
-            return np.vstack([u0[None], v0[None], smaj, smin, incl, phas])
+            return tide_core.analyse_currents(Mi, u, v)
 
         res = self._apply_(block, 2 + 4 * nf, da_u, da_v)
         variables = {
@@ -328,6 +301,9 @@ class TidalHarmonic:
             "semi_minor": (self._split_(res, nf + 2, 2 * nf + 2), {"long_name": "Semi-minor axis"}),
             "inclination": (self._split_(res, 2 * nf + 2, 3 * nf + 2), {"units": "rad"}),
             "phase": (self._split_(res, 3 * nf + 2), {"units": "rad"}),
+        }
+        variables = {
+            k: (v.astype(cnum.get_float_dtype(da_u)), attrs) for k, (v, attrs) in variables.items()
         }
         return _coef_dataset_(self.names, self.omega, self._t_ref, variables)
 
@@ -428,26 +404,6 @@ def harmonic_analysis_uv(da_u, da_v=None, names=None, t_dim=None, nodal=True, ra
     )
 
 
-def _nodal_modulation_(names, t_sec, t_ref, nodal_step):
-    """Nodal corrections relative to those of ``t_ref``, of shape ``(nf, nt)``
-
-    Return ``(f_ref, u_ref, fr, du)`` where ``fr = f(t) / f(t_ref)`` and ``du = u(t) - u(t_ref)``.
-    They are computed every ``nodal_step`` seconds and linearly interpolated in time,
-    since they vary over 18.6 years. ``fr`` and ``du`` are None when ``nodal_step`` is None.
-    """
-    f_ref, u_ref = nodal_corrections(t_ref, names)
-    if nodal_step is None:
-        return f_ref, u_ref, None, None
-    t0, t1 = float(np.min(t_sec)), float(np.max(t_sec))
-    nstep = max(int(np.ceil((t1 - t0) / nodal_step)), 1)
-    t_nodal = np.linspace(t0, t0 + nstep * nodal_step, nstep + 1)
-    f, u = nodal_corrections(t_nodal, names)
-    du = np.angle(np.exp(1j * (u - u_ref[:, None])))  # small, no wrapping
-    fr = np.array([np.interp(t_sec, t_nodal, fi / fref) for fi, fref in zip(f, f_ref)])
-    du = np.array([np.interp(t_sec, t_nodal, dui) for dui in du])
-    return f_ref, u_ref, fr, du
-
-
 def harmonic_predict(coef, t_out, t_dim=None, nodal=True, nodal_step=86400.0):
     """Predict a scalar signal from harmonic coefficients
 
@@ -477,11 +433,11 @@ def harmonic_predict(coef, t_out, t_dim=None, nodal=True, nodal_step=86400.0):
     """
     names = list(coef["constituent"].values)
     nf = len(names)
-    t_sec = _to_seconds_(t_out)
+    t_sec = ctime.to_seconds(t_out)
     t_ref = float(coef.attrs.get("t_ref", t_sec[0]))
     fr = du = None
     if coef.attrs.get("nodal", nodal):
-        f, u, fr, du = _nodal_modulation_(names, t_sec, t_ref, nodal_step)
+        f, u, fr, du = nodal_modulation(names, t_sec, t_ref, nodal_step)
     else:
         f, u = np.ones(nf), np.zeros(nf)
     f, u = xr.DataArray(f, dims="constituent"), xr.DataArray(u, dims="constituent")
@@ -496,7 +452,15 @@ def harmonic_predict(coef, t_out, t_dim=None, nodal=True, nodal_step=86400.0):
     def kernel(amp, phase, h0):
         return tide_core.predict_ssh(t_rel, omega, h0[0], amp, phase, fr, du)
 
-    return _predict_(kernel, coef["amp"] * f, [phase, coef["h0"]], t_out, t_dim, "Tidal prediction")
+    return _predict_(
+        kernel,
+        coef["amp"] * f,
+        [phase, coef["h0"]],
+        t_out,
+        t_dim,
+        "Tidal prediction",
+        dtype=cnum.get_float_dtype(coef["amp"]),
+    )
 
 
 def harmonic_predict_uv(coef, t_out, t_dim=None):
@@ -516,7 +480,7 @@ def harmonic_predict_uv(coef, t_out, t_dim=None):
         Eastward and northward velocities, like :func:`harmonic_predict`.
     """
     names = list(coef["constituent"].values)
-    t_sec = _to_seconds_(t_out)
+    t_sec = ctime.to_seconds(t_out)
     t_ref = float(coef.attrs.get("t_ref", t_sec[0]))
     t_rel, omega = t_sec - t_ref, get_frequencies(names)
 
@@ -532,7 +496,7 @@ def harmonic_predict_uv(coef, t_out, t_dim=None):
         t_out,
         t_dim,
         "Tidal prediction",
-        dtype=complex,
+        dtype=np.promote_types(cnum.get_float_dtype(coef["semi_major"]), np.complex64),
     )
     u, v = w.real, w.imag
     u.attrs, v.attrs = {"long_name": "Tidal u prediction"}, {"long_name": "Tidal v prediction"}

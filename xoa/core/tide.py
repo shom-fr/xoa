@@ -39,7 +39,7 @@ Also contains pure-math helpers that carry no constituent-database dependency:
 
 import numpy as np
 
-from . import signal
+from . import num, signal
 
 # %% doodson multipliers
 
@@ -315,6 +315,44 @@ def solve_ssh_uncertainty(A, Ai, h, h0, amp, phase):
     return amp_std, phase_std
 
 
+#: Number of points analysed together, so that the temporaries are those of a slab, not of the block
+SLAB = 64
+
+
+def analyse_ssh(A, Ai, h, uncertainty=True, slab=SLAB):
+    """Harmonic analysis of SSH and its uncertainty, by slabs of points
+
+    It chains :func:`solve_ssh` and :func:`solve_ssh_uncertainty` on slabs of `slab`
+    points converted to float64, which saves most of the memory of their temporaries
+    and runs faster since they stay in the cache.
+
+    Parameters
+    ----------
+    A : ndarray (nt, 1+2*nf)
+    Ai : ndarray (1+2*nf, nt)
+    h : ndarray (nt, ns)
+        SSH in any floating type.
+    uncertainty : bool
+    slab : int
+        Number of points of a slab.
+
+    Returns
+    -------
+    ndarray (1+2*nf, ns), or (1+4*nf, ns) with the uncertainty
+        Rows are h0, amp, phase and optionally amp_std and phase_std.
+    """
+    nf = (Ai.shape[0] - 1) // 2
+
+    def func(hs):
+        h0, amp, phase = solve_ssh(Ai, hs)
+        rows = [h0[None], amp, phase]
+        if uncertainty:
+            rows.extend(solve_ssh_uncertainty(A, Ai, hs, h0, amp, phase))
+        return np.vstack(rows)
+
+    return num.map_slabs(func, 1 + (4 if uncertainty else 2) * nf, [h], slab)
+
+
 # %% current analysis
 
 
@@ -386,6 +424,27 @@ def solve_currents(Mi, u, v):
     incl = incl + shift
     phase = np.angle(np.exp(1j * (phase + shift)))
     return (w0.real, w0.imag, A + B, A - B, incl, phase)
+
+
+def analyse_currents(Mi, u, v, slab=SLAB):
+    """Harmonic analysis of tidal currents by slabs of points
+
+    It calls :func:`solve_currents` on slabs of `slab` points, like :func:`analyse_ssh`.
+
+    Returns
+    -------
+    ndarray (2+4*nf, ns)
+        Rows are u0, v0, semi_major, semi_minor, inclination and phase.
+    """
+    nf = (Mi.shape[0] - 1) // 2
+    return num.map_slabs(
+        lambda us, vs: np.vstack(
+            [r[None] if r.ndim == 1 else r for r in solve_currents(Mi, us, vs)]
+        ),
+        2 + 4 * nf,
+        [u, v],
+        slab,
+    )
 
 
 def predict_currents_complex(t, omega, u0, v0, semi_major, semi_minor, inclination, phase):

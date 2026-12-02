@@ -414,3 +414,23 @@ def nodal_corrections(t_ref, names):
     for i, name in enumerate(names):
         f[i], u[i] = single(name)
     return f, u
+
+
+def nodal_modulation(names, t_sec, t_ref, nodal_step):
+    """Nodal corrections relative to those of ``t_ref``, of shape ``(nf, nt)``
+
+    Return ``(f_ref, u_ref, fr, du)`` where ``fr = f(t) / f(t_ref)`` and ``du = u(t) - u(t_ref)``.
+    They are computed every ``nodal_step`` seconds and linearly interpolated in time,
+    since they vary over 18.6 years. ``fr`` and ``du`` are None when ``nodal_step`` is None.
+    """
+    f_ref, u_ref = nodal_corrections(t_ref, names)
+    if nodal_step is None:
+        return f_ref, u_ref, None, None
+    t0, t1 = float(np.min(t_sec)), float(np.max(t_sec))
+    nstep = max(int(np.ceil((t1 - t0) / nodal_step)), 1)
+    t_nodal = np.linspace(t0, t0 + nstep * nodal_step, nstep + 1)
+    f, u = nodal_corrections(t_nodal, names)
+    du = np.angle(np.exp(1j * (u - u_ref[:, None])))  # small, no wrapping
+    fr = np.array([np.interp(t_sec, t_nodal, fi / fref) for fi, fref in zip(f, f_ref)])
+    du = np.array([np.interp(t_sec, t_nodal, dui) for dui in du])
+    return f_ref, u_ref, fr, du

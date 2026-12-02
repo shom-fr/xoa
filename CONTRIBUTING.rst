@@ -20,6 +20,38 @@ Pull requests
   and list new modules in ``api.rst``.
 - Follow the ``CODE_OF_CONDUCT.rst``.
 
+Parallel computations
+---------------------
+
+The parallelism comes from the numba kernels (``prange``, ``target="parallel"``) and the BLAS
+library, which use several threads **inside a block**. Dask only cuts the arrays into blocks and
+runs a few of them at the same time, so that the memory is bounded: it is never what speeds up a
+kernel. The number of blocks, of simultaneous kernels and of threads in each one are the
+``num_workers``, ``num_kernels`` and ``num_threads`` of :class:`xoa.core.parallel.ParallelControl`,
+set by the ``parallel`` options or by a ``with ParallelControl(...)`` context, see
+:ref:`indepth.performance`.
+
+- Choose the function that runs a kernel from the table of :mod:`xoa.parallel`:
+  :func:`xoa.grid.map_along_dim` for a dimension with coordinates,
+  :func:`xoa.parallel.apply_along_dims` for the last axes of one array or dataset,
+  :func:`xoa.parallel.apply_ufunc_ctl` otherwise. Never call :func:`xarray.apply_ufunc` yourself: they run
+  the kernel of dask blocks under the control, since every dask worker would otherwise run it with
+  all the cpus, and do nothing on numpy arrays, which keep all the threads. Only
+  ``dask.array.map_blocks`` is called directly, with ``xoa.core.parallel.wrap_lazy(func, *arrays)``.
+  ``tests/test_core_parallel.py`` fails otherwise.
+- The working dimensions of a block are never chunked: they are merged by these functions, with a
+  warning that tells to chunk the other ones.
+- Give ``output_dtypes`` for dask arrays, and ``output_sizes`` (in ``dask_gufunc_kwargs``)
+  for new dimensions. Library functions take no thread or worker argument.
+- Do not allocate temporaries of the size of a block in a kernel: process the points by slabs that
+  fit in the cache, like :func:`xoa.core.tide.analyse_ssh`.
+- Keep the floating type of the input, ``float32`` in and ``float32`` out, and compute in double
+  precision inside the kernels. Use :func:`xoa.core.num.get_float_dtype` and
+  :func:`xoa.core.num.cast_scalar`, and give the kernels a ``float32`` signature when they are
+  ``numba.guvectorize`` functions.
+- Test numpy and dask arrays, ``float32`` and ``float64``, and the order of the dimensions.
+- Several kernels called at the same time need the ``omp`` or ``tbb`` threading layer of numba.
+
 How to release
 --------------
 

@@ -9,6 +9,19 @@ New features
 - The nodal corrections of :mod:`xoa.tide` analyses and predictions follow the time, updated every ``nodal_step`` (one day by default).
 - Compound constituents accept negative multipliers.
 - Add 13 constituents to the default database, like MSf, MU2, NU2, L2 and 2SM2.
+- Add :class:`xoa.core.parallel.ParallelControl` and the ``parallel`` options to set the dask workers, the simultaneous kernels and their numba and BLAS threads: the blocks of :func:`xoa.grid.map_along_dim` run under it. Two workers are used by default, and the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and ``XOA_NUM_THREADS`` environment variables set the options.
+- The tidal analyses of :mod:`xoa.tide`, of sea level and currents, process the points by slabs of 64.
+- The tidal analyses and predictions keep the floating type of their input, like ``float32``, instead of returning ``float64``.
+- :meth:`xoa.regrid.Regridder.regrid` and :meth:`xoa.interp.Interpolator.interp` are lazy and work block by block on dask arrays, and they keep the floating type and the order of the dimensions of its input, or take the new ``dtype`` argument. :meth:`xoa.interp.Interpolator.interp_with_time` is lazy too.
+- The sigma and s-coordinates heights, hence :func:`xoa.sigma.decode_sigma`, are ``float32`` when all their inputs are, computed in double precision in the numba kernels, and so are the mixed layer depths computed from them.
+- The numba kernels of :mod:`xoa.sigma`, :mod:`xoa.dyn` and the vertical modes run in parallel (``target="parallel"``), and their dask blocks run under the parallel control.
+- The diagnostics of :mod:`xoa.dyn`, the vertical modes and the conversions of :mod:`xoa.thermdyn` keep the floating type of their input.
+- Add :func:`xoa.tide.nodal_modulation`, the nodal corrections relative to a reference time, and :func:`xoa.core.time.to_seconds`.
+- :func:`xoa.grid.map_along_dim` runs through :func:`xoa.parallel.apply_ufunc_ctl`: the functions get the working dimension as the last axis, and the result has the requested type, also for numpy arrays. The vertical kernels view transposed blocks without copying them when the strides allow it.
+- The horizontal regridding and interpolation kernels work in ``float32`` for ``float32`` data, in double precision internally.
+- The tidal analyses call their kernels once per block, instead of once per point.
+- Add :mod:`xoa.parallel` with :func:`xoa.parallel.apply_ufunc_ctl`, the only way to call :func:`xarray.apply_ufunc` in xoa, which runs the blocks under the parallel control, and :func:`xoa.parallel.apply_along_dims`, which applies a function to the last axes of the blocks of an array or dataset.
+- Add :func:`xoa.parallel.add_parallel_arguments` and :func:`xoa.parallel.get_control_from_args` to set the parallelism with ``--num-workers``, ``--num-kernels`` and ``--num-threads`` command line options.
 
 Bug fixes
 ---------

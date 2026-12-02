@@ -237,3 +237,23 @@ def test_analysis_with_nodal_steps_recovers_long_signal():
         da, names=names, greenwich=True, uncertainty=False, nodal_step=None
     )
     assert abs(old["amp"] - coef["amp"]).max() > 5e-5
+
+
+@pytest.mark.parametrize("use_dask", [False, True])
+def test_float32_is_kept(use_dask, tide_ssh, tide_uv):
+    ssh = tide_ssh[0].astype("f4")
+    u, v = (a.astype("f4") for a in tide_uv[:2])
+    if use_dask:
+        ssh, u, v = (a.chunk({d: 3 for d in a.dims if d != "time"}) for a in (ssh, u, v))
+    th = xtide.TidalHarmonic(ssh.time.values, TIDE_NAMES)
+    coef = th.analyse(ssh, greenwich=True)
+    assert {a.dtype for a in coef.data_vars.values()} == {np.dtype("f4")}
+    assert xtide.harmonic_predict(coef, ssh.time.values[:5]).dtype == "f4"
+    coef_uv = th.analyse_uv(u, v)
+    assert {a.dtype for a in coef_uv.data_vars.values()} == {np.dtype("f4")}
+    pu, pv = xtide.harmonic_predict_uv(coef_uv, ssh.time.values[:5])
+    assert pu.dtype == pv.dtype == "f4"
+    ref = xtide.TidalHarmonic(ssh.time.values, TIDE_NAMES).analyse(
+        ssh.astype("d").compute(), greenwich=True
+    )
+    np.testing.assert_allclose(coef.amp.values, ref.amp.values, rtol=1e-5, atol=1e-5)
