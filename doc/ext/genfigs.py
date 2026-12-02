@@ -384,7 +384,7 @@ def gen_dask_threads(outfile):
 
 def gen_parallel_paths(outfile):
     """Figure of the paths from the public functions to the kernels, with the dimensions"""
-    fig, ax = plt.subplots(figsize=(16, 8.6))
+    fig, ax = plt.subplots(figsize=(13.5, 7.2))
     ax.set(xlim=(0, 16), ylim=(0, 8.6))
     ax.axis("off")
     blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
@@ -426,7 +426,7 @@ def gen_parallel_paths(outfile):
         (
             "tide analysis, prediction, diagnostics",
             "core.tide.*",
-            "map_along_dim + map_last_axis",
+            "map_along_dim\n+ map_last_axis",
             "tzyx",
             "t",
             "t",
@@ -444,7 +444,7 @@ def gen_parallel_paths(outfile):
         (
             "interp with time",
             "Interpolator.interp_with_time",
-            "apply_ufunc_ctl + moveaxis",
+            "apply_ufunc_ctl\n+ moveaxis",
             "tzyx",
             "tyx",
             "tyx",
@@ -490,7 +490,9 @@ def gen_parallel_paths(outfile):
             color="#555555",
             family="monospace",
         )
-        ax.text(4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace")
+        ax.text(
+            4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace", linespacing=1.0
+        )
         dims = list(field)
         chips(7.4, y, dims, core)
         loop = [d for d in dims if d not in core]
@@ -529,7 +531,7 @@ def gen_parallel_paths(outfile):
 
 def gen_parallel_stack(outfile):
     """Figure of the layers between the public functions and the kernels"""
-    fig, ax = plt.subplots(figsize=(12, 6.2))
+    fig, ax = plt.subplots(figsize=(10, 4.9))
     ax.set(xlim=(0, 12), ylim=(0, 6.2))
     ax.axis("off")
     edge = "#1f3a5f"
@@ -594,7 +596,7 @@ def gen_parallel_stack(outfile):
     arrow(2.9, 3.6, 3.15)
     arrow(9.1, 3.6, 3.15)
     arrow(6.0, 5.1, 3.15)
-    ax.text(6.15, 4.85, "directly: sigma, dyn, modes, thermdyn", fontsize=9, style="italic")
+    ax.text(6.15, 4.85, "directly", fontsize=9, style="italic")
     box(
         0.0,
         2.2,

@@ -335,7 +335,7 @@ Appendix: the paths of a computation
 ====================================
 
 .. figure:: _static/parallel-stack.png
-    :width: 80%
+    :width: 60%
     :alt: The layers between the public functions and the kernels
 
     The layers: :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`
@@ -343,7 +343,7 @@ Appendix: the paths of a computation
     :func:`xarray.apply_ufunc` under the parallel control.
 
 .. figure:: _static/parallel-paths.png
-    :width: 100%
+    :width: 90%
     :alt: From the public functions to the block kernels through the parallel control
 
     The path of each computation, for a field ``(t, z, y, x)``. The working dimensions (orange)
