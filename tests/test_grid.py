@@ -392,7 +392,7 @@ def test_map_along_dim(vdims, zidims, zodims, odims, use_dask):
 
 
 def test_map_along_dim_without_dim():
-    # An array without the working dimension gets a size of 1 along it
+    # An array without the working dimension gets a size of 1 along it, which is the last axis
     da = xr.DataArray(np.ones((4, 2, 3)), dims=("t", "z", "x"))
     factor = xr.DataArray(np.arange(3.0), dims="x")
     shapes = []
@@ -402,10 +402,29 @@ def test_map_along_dim_without_dim():
         return data * factor
 
     out = grid.map_along_dim(func, da, "z", factor)
-    assert shapes == [(1, 1, 3)]
+    assert shapes == [(1, 3, 1)]
     np.testing.assert_allclose(out, da * factor)
     out = grid.map_along_dim(func, da.chunk(t=1), "z", factor)
     np.testing.assert_allclose(out, da * factor)
+
+
+@pytest.mark.parametrize("use_dask", [False, True])
+@pytest.mark.parametrize(
+    "in_dtype,dtype,expected",
+    [("f4", None, "f4"), ("f8", None, "f8"), ("i4", None, "f8"), ("f4", "f8", "f8")],
+)
+def test_map_along_dim_dtype(in_dtype, dtype, expected, use_dask):
+    # The type of the result is the requested one, whatever the function returns
+    da = xr.DataArray(np.ones((3, 4, 5), dtype=in_dtype), dims=("t", "z", "x"))
+    if use_dask:
+        da = da.chunk(t=1)
+
+    def func(data, axis):
+        return data.astype("f8") * 2  # always float64
+
+    out = grid.map_along_dim(func, da, "z", dtype=dtype)
+    assert out.dtype == expected
+    assert out.compute().dtype == expected
 
 
 def test_map_along_dim_coord_named_as_dim():

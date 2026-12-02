@@ -31,10 +31,10 @@ kernel. The number of blocks, of simultaneous kernels and of threads in each one
 set by the ``parallel`` options or by a ``with ParallelControl(...)`` context, see
 :ref:`indepth.performance`.
 
-- Apply a kernel along a dimension with :func:`xoa.grid.map_along_dim`, which keeps the dimension in
-  place, and a kernel to the blocks of data arrays or datasets with
-  :func:`xoa.parallel.apply_ufunc_ctl`, or :func:`xoa.parallel.apply_along_dims` when the function
-  works on the last axes of a block. Never call :func:`xarray.apply_ufunc` yourself: they run
+- Choose the function that runs a kernel from the table of :mod:`xoa.parallel`:
+  :func:`xoa.grid.map_along_dim` for a dimension with coordinates,
+  :func:`xoa.parallel.apply_along_dims` for the last axes of one array or dataset,
+  :func:`xoa.parallel.apply_ufunc_ctl` otherwise. Never call :func:`xarray.apply_ufunc` yourself: they run
   the kernel of dask blocks under the control, since every dask worker would otherwise run it with
   all the cpus, and do nothing on numpy arrays, which keep all the threads. Only
   ``dask.array.map_blocks`` is called directly, with ``xoa.core.parallel.wrap_lazy(func, *arrays)``.

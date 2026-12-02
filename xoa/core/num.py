@@ -91,45 +91,35 @@ def is_float(arr):
     return np.dtype(getattr(arr, "dtype", arr)) in (np.float32, np.float64)
 
 
-def map_along_axis(func, arrays, axis, n_out, dtype=float):
-    """Call a ``(n, ninner)`` function on arrays viewed around an axis, without moving it
+def map_last_axis(func, arrays, n_out=None, dtype=None):
+    """Call a function of ``(n, ns)`` arrays, whose working axis is first, on arrays that have it last
 
-    The function takes 2D arrays and returns a 2D array of ``n_out`` rows.
-    When `axis` is the last one, it is called once on all the columns instead of once
-    per outer index.
+    It is the adapter of the kernels that take the working axis first, like those of
+    :mod:`xoa.core.tide` and :mod:`xoa.core.signal`, to the blocks of
+    :func:`xoa.grid.map_along_dim`: the points are flattened and the kernel is called once.
+    The kernels that take an ``axis``, like those of :mod:`xoa.core.regrid`, do not need it.
 
     Parameters
     ----------
     func: callable
+        Function of 2D arrays ``(n, ns)`` that returns a 2D array of `n_out` rows
     arrays: list of numpy.ndarray
-        Arrays that have the same shape
-    axis: int
-    n_out: int
-        Size of the result along `axis`
-    dtype: numpy.dtype
-        Type of the result
+        Arrays that have the same shape, the last axis being the working one
+    n_out: int, None
+        Size of the result along the last axis, which defaults to the input one
+    dtype: numpy.dtype, None
+        Type of the result, which defaults to the type of the result of `func`
 
     Return
     ------
     numpy.ndarray
-        Array of the shape of the first one, with `n_out` along `axis`
-
-    See also
-    --------
-    view_along_axis
+        Array of the shape of the first one, with `n_out` along the last axis
     """
-    views = [view_along_axis(arr, axis) for arr in arrays]
-    shape = list(arrays[0].shape)
-    shape[axis] = n_out
-    if len(views[0]) == 1:  # no outer axes: no copy
-        return func(*(view[0] for view in views)).astype(dtype, copy=False).reshape(shape)
-    if views[0].shape[2] == 1:  # the axis is the last one: a single call on all the columns
-        out = func(*(view[:, :, 0].T for view in views))
-        return out.T.astype(dtype, copy=False).reshape(shape)
-    out = np.empty((views[0].shape[0], n_out, views[0].shape[2]), dtype)
-    for i in range(len(out)):
-        out[i] = func(*(view[i] for view in views))
-    return out.reshape(shape)
+    flat = (arr.reshape(-1, arr.shape[-1]).T for arr in arrays)  # views when the strides allow it
+    out = func(*flat).T
+    if dtype is not None:
+        out = out.astype(dtype, copy=False)
+    return out.reshape(arrays[0].shape[:-1] + (arrays[0].shape[-1] if n_out is None else n_out,))
 
 
 def get_float_dtype(*arrays):
@@ -254,12 +244,7 @@ def view_along_axis(arr, axis):
     axis = axis % arr.ndim
     shape = arr.shape
     new_shape = (int(np.prod(shape[:axis])), shape[axis], int(np.prod(shape[axis + 1 :])))
-    view = arr.view()
-    try:
-        view.shape = new_shape  # never copies, but fails when the axes cannot be merged
-    except AttributeError:
-        return arr.reshape(new_shape)
-    return view
+    return arr.reshape(new_shape)  # a view unless the axes cannot be merged with their strides
 
 
 def broadcast_along_axis(*arrays, axis=-1):

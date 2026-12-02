@@ -678,7 +678,7 @@ def get_n2(temp, sal, z=None, lat=None, lon=None, temp_kind=None, sal_kind=None)
     sal_kind = _get_sal_kind_(sal, sal_kind)
     temp_c = _as_celsius_(temp)
     z, lat, lon = _get_zlatlon_(temp, z, lat, lon)
-    # The vertical dimension is kept in place
+    # Along the vertical dimension
     lat, lon = (c if isinstance(c, xr.DataArray) else xr.DataArray(c) for c in (lat, lon))
     n2 = xgrid.map_along_dim(
         cthermdyn.n2_at_levels,

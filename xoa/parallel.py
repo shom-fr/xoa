@@ -3,6 +3,30 @@
 :func:`apply_ufunc_ctl` is the only way to call :func:`xarray.apply_ufunc` in xoa.
 The :class:`~xoa.core.parallel.ParallelControl` itself, which has no xarray, is in
 :mod:`xoa.core.parallel` and re-exported here.
+
+.. rubric:: Which function to use
+
+All of them give the kernel numpy blocks whose working dimensions are the last axes,
+and run them under the parallel control.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Function
+      - Use it for
+    * - :func:`apply_ufunc_ctl`
+      - Any function of several arrays with their own core dimensions, like the diagnostics
+        of :mod:`xoa.dyn`. It is :func:`xarray.apply_ufunc` with the control.
+    * - :func:`xoa.grid.map_along_dim`
+      - A kernel along one dimension, with coordinates that have some of the dimensions, like
+        a vertical regridding. The kernel takes an ``axis`` (``-1``) and arrays of the same rank.
+    * - :func:`apply_along_dims`
+      - A kernel of one array or dataset that works on one or several dimensions, like a
+        horizontal regridding. The kernel takes the array alone.
+    * - :func:`xoa.core.num.map_last_axis`
+      - Not xarray: a kernel that takes its working axis *first*, like those of
+        :mod:`xoa.core.tide` and :mod:`xoa.core.signal`, inside the block function of
+        :func:`xoa.grid.map_along_dim`. The kernels with an ``axis`` do not need it.
 """
 
 # Copyright 2020-2026 Shom
@@ -24,9 +48,22 @@ import xarray as xr
 
 from . import exceptions
 from .core import num
-from .core.parallel import ParallelControl, get_active_control, get_control, wrap_lazy  # noqa
+from .core.parallel import (  # noqa
+    PARALLEL_OPTIONS,
+    ParallelControl,
+    get_active_control,
+    get_control,
+    wrap_lazy,
+)
 
-__all__ = ["apply_ufunc_ctl", "apply_along_dims", "ParallelControl", "get_control"]
+__all__ = [
+    "apply_ufunc_ctl",
+    "apply_along_dims",
+    "add_parallel_arguments",
+    "get_control_from_args",
+    "ParallelControl",
+    "get_control",
+]
 
 
 def apply_ufunc_ctl(func, *args, input_core_dims=None, output_dtypes=None, **kwargs):
@@ -155,3 +192,62 @@ def apply_along_dims(func, obj, dims, out_dims, out_sizes, dtype=None, **kwargs)
         if name in obj and set(out_dims) <= set(out[name].dims):
             out[name] = out[name].transpose(*order(obj[name].dims))
     return out
+
+
+def add_parallel_arguments(parser):
+    """Add the options of the parallelism to an argument parser
+
+    It adds ``--num-workers``, ``--num-kernels`` and ``--num-threads`` to a group of the
+    parser. Their defaults are the values of the ``parallel`` options, hence those of the
+    configuration and of the ``XOA_NUM_*`` environment variables. Get the
+    corresponding control with :func:`get_control_from_args`.
+
+    Parameters
+    ----------
+    parser: argparse.ArgumentParser
+
+    Return
+    ------
+    argparse._ArgumentGroup
+        The group of arguments that was added
+
+    Example
+    -------
+    .. code-block:: python
+
+        parser = argparse.ArgumentParser()
+        add_parallel_arguments(parser)
+        args = parser.parse_args(["--num-workers", "1"])
+        with get_control_from_args(args):
+            ds.to_netcdf("out.nc")
+    """
+    from .options import _get_specs_, get_option
+
+    comments = _get_specs_()["parallel"].inline_comments
+    group = parser.add_argument_group("parallelism", "see the parallel options of xoa")
+    for name in PARALLEL_OPTIONS:
+        group.add_argument(
+            "--" + name.replace("_", "-"),
+            dest=name,
+            type=int,
+            metavar="N",
+            default=get_option("parallel", name),
+            help=comments[name].lstrip("# ") + " (default: %(default)s)",
+        )
+    return group
+
+
+def get_control_from_args(args):
+    """Get the :class:`ParallelControl` of the arguments added by :func:`add_parallel_arguments`
+
+    Parameters
+    ----------
+    args: argparse.Namespace
+        Parsed arguments
+
+    Return
+    ------
+    ParallelControl
+        Context manager, inside of which the computations must happen
+    """
+    return ParallelControl(*(getattr(args, name) for name in PARALLEL_OPTIONS))

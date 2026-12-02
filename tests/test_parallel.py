@@ -102,3 +102,29 @@ class TestApplyAlongDims:
     def test_dtype_argument(self):
         out = apply_along_dims(self._halve, _data(), ["y", "x"], ["j", "i"], (3, 3), dtype="f8")
         assert out.dtype == "f8"
+
+
+def test_parallel_arguments():
+    import argparse
+
+    import xoa
+    from xoa.parallel import add_parallel_arguments, get_control_from_args
+
+    parser = argparse.ArgumentParser()
+    group = add_parallel_arguments(parser)
+    assert group.title == "parallelism"
+    assert "--num-kernels" in parser.format_help()
+
+    args = parser.parse_args([])  # the options
+    assert (args.num_workers, args.num_kernels, args.num_threads) == tuple(
+        xoa.get_option("parallel", name) for name in ("num_workers", "num_kernels", "num_threads")
+    )
+    with xoa.set_options("parallel", num_workers=3):
+        other = argparse.ArgumentParser()
+        add_parallel_arguments(other)
+        assert other.parse_args([]).num_workers == 3
+
+    args = parser.parse_args(["--num-workers", "1", "--num-kernels", "1", "--num-threads", "2"])
+    control = get_control_from_args(args)
+    assert isinstance(control, ParallelControl)
+    assert (control.num_workers, control.num_threads) == (1, 2)

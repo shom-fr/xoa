@@ -143,9 +143,8 @@ def regrid1d(
     When they both have a ``positive`` attribute, like a depth that is positive down
     and a ``z`` that is positive up, the input coordinate is negated
     if they differ.
-    The dimension is kept in place with :func:`xoa.grid.map_along_dim`, so the arrays
-    are not transposed, and dask arrays are processed by blocks: only the working
-    dimension must be a single chunk.
+    The function is applied with :func:`xoa.grid.map_along_dim`, which processes dask
+    arrays by blocks: only the working dimension must be a single chunk.
     The core computation is performed by the numba-accelerated routines
     of :mod:`xoa.core.regrid`.
 
@@ -315,7 +314,7 @@ def regrid1d(
             )
         func_kwargs.update(drop_na=drop_na, maxgap=maxgap)
 
-    # Apply along the dimension, which is kept in place
+    # Apply along the dimension
     da_out = xgrid.map_along_dim(
         getattr(regrid, func_name),
         da,

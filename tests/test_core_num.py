@@ -204,20 +204,21 @@ def test_cast_scalar():
     assert num.cast_scalar(arr, "f4") is arr
 
 
-@pytest.mark.parametrize("axis", [0, 1, 2])
-def test_map_along_axis(axis):
+def test_map_last_axis():
     calls = []
 
-    def func(a):  # (n, ninner) -> (2 n, ninner)
+    def func(a):  # (n, ns) -> (2 n, ns)
         calls.append(a.shape)
         return np.concatenate([a, -a])
 
     data = np.arange(4 * 5 * 6, dtype="f4").reshape(4, 5, 6)
-    out = num.map_along_axis(func, [data], axis, 2 * data.shape[axis])
-    expected = np.concatenate([data, -data], axis=axis)
-    np.testing.assert_array_equal(out, expected)
+    out = num.map_last_axis(func, [data], 12, float)
+    np.testing.assert_array_equal(out, np.concatenate([data, -data], axis=2))
     assert out.dtype == float
-    assert len(calls) == (1 if axis == 2 else int(np.prod(data.shape[:axis])))
+    assert calls == [(6, 20)]  # once, on all the points
+    out = num.map_last_axis(lambda a: -a, [data])  # same size, and type of the kernel
+    np.testing.assert_array_equal(out, -data)
+    assert out.dtype == "f4"
 
 
 def test_get_kernel_dtype():

@@ -64,7 +64,7 @@ def _predict_(func, ref, others, t_out, t_dim, long_name, dtype=float):
     """Evaluate a prediction kernel along the constituent dimension of coefficient arrays
 
     The kernel takes 2D coefficients arrays ``(nf, ns)`` and returns ``(nt, ns)``.
-    The time dimension replaces the constituent dimension in place, and dask arrays are
+    The time dimension replaces the constituent dimension, and dask arrays are
     processed by blocks.
     """
     if t_dim is None:
@@ -72,7 +72,7 @@ def _predict_(func, ref, others, t_out, t_dim, long_name, dtype=float):
     nt = len(t_out)
 
     def block(*arrs, axis):
-        return cnum.map_along_axis(func, arrs, axis, nt, dtype)
+        return cnum.map_last_axis(func, arrs, nt, dtype)
 
     da = xgrid.map_along_dim(
         block, ref, "constituent", *others, out_dim=t_dim, out_size=nt, dtype=dtype
@@ -171,14 +171,14 @@ class TidalHarmonic:
         """Apply a block function along time and return the result with a ``coef`` dimension
 
         The function takes arrays ``(nt, ns)`` and returns an array ``(ncoef, ns)``.
-        The time dimension is replaced in place, and dask arrays are processed by blocks.
+        The time dimension is replaced, and dask arrays are processed by blocks.
         """
         t_dim = get_time_dim(das[0], self._t_dim)
 
         dtype = cnum.get_float_dtype(das[0])
 
         def block(*arrs, axis):
-            return cnum.map_along_axis(func, arrs, axis, ncoef, dtype)
+            return cnum.map_last_axis(func, arrs, ncoef, dtype)
 
         return xgrid.map_along_dim(
             block, das[0], t_dim, *das[1:], out_dim="coef", out_size=ncoef, dtype=dtype

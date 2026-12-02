@@ -264,7 +264,7 @@ def isoslice(da, values, isoval, dim, reverse=False, dask='parallelized', **kwar
     if not isinstance(isoval, xr.DataArray):
         isoval = xr.DataArray(isoval)
 
-    # Along the dimension, which is kept in place, then removed
+    # Along the dimension, which is then removed
     da_out = xgrid.map_along_dim(
         _isoslice_along_axis_, da, dim, values, isoval, out_size=1, reverse=reverse
     ).squeeze(dim, drop=True)

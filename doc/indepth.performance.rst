@@ -34,21 +34,22 @@ The short version
 - The numba and BLAS threads of a kernel are shared among the kernels that run at the same time:
   the defaults need no tuning. Set them with :class:`~xoa.core.parallel.ParallelControl` or the
   ``parallel`` options, see :ref:`indepth.performance.control`.
-- The order of the dimensions does not matter. The usual one ``(..., time, z, y, x)`` is the
-  fastest, since the working dimension is then viewed in place instead of copied.
+- The order of the dimensions does not change the results. A working dimension that is already the
+  last one, like ``y, x`` for a horizontal regridding, is the fastest: otherwise the blocks are
+  transposed and copied, which takes 1.5 to 3.6 times longer for a vertical interpolation or a tidal
+  analysis, see :ref:`indepth.performance.measures`. Put it last, like ``(..., time, y, x, z)``, when it matters.
 - The types are kept: ``float32`` in, ``float32`` out.
 
-The working dimension is kept in place
+The working dimension is the last axis
 ======================================
 
-:func:`xarray.apply_ufunc` moves the working dimension, also called the core dimension,
-to the end, which transposes the arrays and often copies them.
-The numba kernels of xoa rather keep it in place: an array of shape
-``(nt, nz, ny, nx)`` is viewed as ``(nouter, nz, ninner)`` with
-``nouter = nt`` and ``ninner = ny * nx``, which is a reshape without a copy, also for
-transposed arrays. Only the arrays whose axes before or after the working one cannot be merged
-with their strides, like a slice of an inner axis, are copied.
-The kernels then loop in parallel on the ``nouter * ninner`` columns.
+The blocks that :func:`xarray.apply_ufunc` gives to a function have the working dimension, also
+called the core dimension, as the last axis: a ``(nt, nz, ny, nx)`` array is transposed to
+``(nt, ny, nx, nz)``, a view that is copied by the kernels that need contiguous data.
+The numba kernels of xoa work on any axis: they view the arrays as ``(nouter, n, ninner)`` with
+:func:`xoa.core.num.broadcast_along_axis`, ``ninner`` being 1 for the last axis, and a view is
+a reshape without a copy when the strides allow it. The kernels then loop in parallel on the
+``nouter * ninner`` columns.
 
 The other arrays, like the coordinates, may have only some of the dimensions.
 :func:`xoa.core.num.broadcast_along_axis` views them as ``(mouter, n, minner)``,
@@ -64,7 +65,8 @@ where ``mouter`` and ``minner`` are 1 or the full sizes, so that a depth of dime
     [view.shape for view in views]
 
 At the xarray level, :func:`xoa.grid.map_along_dim` gives the arrays to such a function
-with all the dimensions in the same order, and processes the dask arrays block by block:
+with the working dimension last and all the other dimensions in the same order, and processes
+the dask arrays block by block with :func:`xoa.parallel.apply_ufunc_ctl`:
 
 .. ipython:: python
 
@@ -76,7 +78,9 @@ with all the dimensions in the same order, and processes the dask arrays block b
 
 This is used by :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`,
 :func:`xoa.interp.isoslice` and :func:`xoa.thermdyn.get_n2`.
-The tidal analyses, predictions and diagnostics of :mod:`xoa.tide` use it too, with the time dimension kept in place.
+The tidal analyses, predictions and diagnostics of :mod:`xoa.tide` use it too.
+The result has the type of the data, ``float32`` for ``float32``, also when the function
+returns another type.
 
 Dask arrays
 ===========
@@ -201,6 +205,19 @@ environment variables when xoa loads its options, which is handy for a job scrip
 
     XOA_NUM_WORKERS=1 XOA_NUM_THREADS=8 python process.py
 
+A command line script gets the same settings as options with
+:func:`xoa.parallel.add_parallel_arguments`, which adds ``--num-workers``, ``--num-kernels``
+and ``--num-threads`` to an :class:`argparse.ArgumentParser`, and
+:func:`xoa.parallel.get_control_from_args`, which makes the control of the parsed arguments:
+
+.. code-block:: python
+
+    parser = argparse.ArgumentParser()
+    add_parallel_arguments(parser)
+    args = parser.parse_args()
+    with get_control_from_args(args):
+        temp.to_netcdf("temp.nc")
+
 More dask workers do not speed up the kernels themselves, since the threads of a kernel
 already use the cpus, but they overlap the reading and writing of the files and the Python
 parts of some blocks with the computation of others, at the cost of more blocks in memory.
@@ -222,37 +239,44 @@ Check the layer with :func:`numba.threading_layer` after a first computation, an
 the `numba documentation <https://numba.readthedocs.io/en/stable/user/threading-layer.html>`_
 to select one.
 
+.. _indepth.performance.measures:
+
 What was measured
 =================
 
-All the figures come from a single machine with 8 cpus, hot file caches and synthetic data, one
-run each: they give orders of magnitude, not guarantees. The files are read with dask, processed
-and written to netcdf with the public functions.
+All the figures come from a single machine, hot file caches and synthetic data, one
+run each: they give orders of magnitude, not guarantees.
 
-Vertical interpolation of a ``(16, 40, 300, 400)`` array of 614 MB from sigma levels
-to 50 fixed depths with :func:`xoa.regrid.regrid1d`, on 8 cpus, compared to the former
-implementation with :func:`xarray.apply_ufunc`:
+The blocks of :func:`xarray.apply_ufunc` have the working dimension last. When it is not the
+last one in the data, the block is a transposed view that the kernel copies. Kernels written for
+the two layouts, on ``float32`` arrays and dask blocks, show the time with the working dimension
+last divided by the time with the working dimension left in place:
 
 .. list-table::
     :header-rows: 1
 
-    * - Mode
-      - Speed up
-      - Memory
-    * - numpy
-      - 1.4 to 1.6
-      - halved: only the output is allocated
-    * - dask, one block at a time
-      - 1.9 to 2.1
-      - same
-    * - dask, 8 workers
-      - 1.8 to 2.0
-      - same
+    * - Working dimension and order
+      - Time, small arrays
+      - Time, 0.8 to 3.2 GB
+    * - ``z`` of ``(t, z, y, x)``, interpolation or running mean
+      - 1.6 to 1.8
+      - 1.6 to 2.4
+    * - time first, tidal analysis
+      - 1.0 to 2.7
+      - 1.6 to 3.6, with a block of memory in more
+    * - ``y, x`` of ``(y, x, t, z)``, horizontal regridding
+      - 1.5 to 6
+      - 1.6 to 5.7
+    * - ``y, x`` of ``(t, z, y, x)``, horizontal regridding
+      - 0.5 to 0.9
+      - not measured
+    * - constituents first, tidal prediction
+      - 0.5 to 1.2
+      - 0.5 to 1.4
 
-Why not :func:`xarray.apply_ufunc`? It moves the working dimension to the end, which gives the
-kernel a contiguous copy of the block, and the blocks are assembled and transposed back
-afterwards. On the cubic interpolation of a ``(16, 50, 502, 502)`` array of 800 MB, this costs
-10 to 50 % of time and 25 to 75 % of memory compared to keeping the dimension in place.
+The cost does not depend on the kernel, but on the copy of the block, which grows with its size:
+smaller blocks, like tiles of a few lines for the tidal analysis, reduce it. A working dimension that
+is already the last one costs nothing.
 
 With depths that don't have the time dimension, :func:`xoa.interp.isoslice` is
 5 times faster with numpy, since the depths are no longer broadcasted to the shape

@@ -20,6 +20,7 @@ import numpy as np
 import xarray as xr
 
 from .. import grid as xgrid
+from ..core import num as cnum
 from ..core import signal as signal_core
 from ..core import tide as tide_core
 from .data import get_time_dim
@@ -34,8 +35,7 @@ def _apply_kernel_(func, dtype, template, *others, time_dim=None, **kwargs):
     others = [x.broadcast_like(template) for x in others]
 
     def block(*arrs, axis):
-        out = func(*(np.moveaxis(arr, axis, 0) for arr in arrs), **kwargs)
-        return np.moveaxis(out, 0, axis)
+        return cnum.map_last_axis(lambda *a: func(*a, **kwargs), arrs)
 
     out = xgrid.map_along_dim(block, template, time_dim, *others, dtype=dtype)
     out.attrs = {}
