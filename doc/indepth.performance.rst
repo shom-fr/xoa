@@ -339,9 +339,11 @@ Appendix: the paths of a computation
     :alt: From the public functions to the block kernels through the parallel control
 
     From a field ``(t, z, y, x)`` to the block of the kernel: the working dimensions (orange) are
-    moved last, and the other dimensions are the blocks. Every function goes through
-    :func:`xoa.parallel.apply_ufunc_ctl`, directly or through the entry points
-    :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`, which are built on it.
+    moved last, and the other dimensions are the blocks. The regridding kernels read the
+    block along its last axis, whereas the tidal kernels want the time first, which
+    :func:`xoa.core.num.map_last_axis` does with a copy. Every function goes through
+    :func:`xoa.parallel.apply_ufunc_ctl`, directly or through :func:`xoa.grid.map_along_dim`
+    and :func:`xoa.parallel.apply_along_dims`, which are built on it.
 
 The entry is chosen as explained in :mod:`xoa.parallel`. Use
 :func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the

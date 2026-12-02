@@ -383,9 +383,9 @@ def gen_dask_threads(outfile):
 
 
 def gen_parallel_paths(outfile):
-    """Figure of the dimensions of a field, and of the block seen by the kernel, by task"""
-    fig, ax = plt.subplots(figsize=(12, 4.8))
-    ax.set(xlim=(0, 12), ylim=(0, 4.8))
+    """Figure of the dimensions of a field, of the block and of the kernel layout, by task"""
+    fig, ax = plt.subplots(figsize=(14, 6.4))
+    ax.set(xlim=(0, 14), ylim=(0, 6.4))
     ax.axis("off")
     blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
 
@@ -404,47 +404,46 @@ def gen_parallel_paths(outfile):
             )
             ax.text(x + 0.62 * i + 0.25, y + 0.25, dim, ha="center", va="center", fontsize=14)
 
-    ax.text(3.7, 4.55, "Field", ha="center", fontsize=13, style="italic")
-    ax.text(7.1, 4.55, "Block seen by the kernel", ha="center", fontsize=13, style="italic")
-    ax.text(10.6, 4.55, "Entry point", ha="center", fontsize=13, style="italic")
+    def arrow(x0, x1, y):
+        ax.annotate("", (x1, y), (x0, y), arrowprops=dict(arrowstyle="->", color=edge))
+
+    heads = ((3.9, "Field"), (6.9, "Block of apply_ufunc_ctl"), (10.1, "Kernel reads"))
+    for x, label in heads:
+        ax.text(x, 6.05, label, ha="center", fontsize=13, style="italic")
+    ax.text(13.9, 6.05, "Entry point", ha="right", fontsize=13, style="italic")
 
     rows = [
-        ("Vertical regridding,\nisoslice", "tzyx", "z", "map_along_dim"),
-        ("Tidal analysis", "tzyx", "t", "map_along_dim"),
-        ("Horizontal regridding", "tzyx", "yx", "apply_along_dims"),
-        ("Dynamical diagnostics", "tzyx", "z", "apply_ufunc_ctl"),
+        ("Vertical regridding,\nisoslice, N2", "z", "axis=-1: (outer, z, inner)", "map_along_dim"),
+        (
+            "Tidal analysis",
+            "t",
+            "working axis first: (t, points), copy",
+            "map_along_dim\n+ map_last_axis",
+        ),
+        ("Horizontal regridding", "yx", "flattened: (..., y*x)", "apply_along_dims"),
+        ("Vorticity, geostrophy", "yx", "gufunc: (..., y, x)", "apply_ufunc_ctl"),
+        ("Vertical modes", "z", "gufunc: (..., z)", "apply_ufunc_ctl"),
     ]
-    for i, (task, dims, core, entry) in enumerate(rows):
-        y = 3.75 - 1.05 * i
+    for i, (task, core, kernel, entry) in enumerate(rows):
+        y = 5.0 - 0.95 * i
+        loop = [d for d in "tzyx" if d not in core]
         ax.text(0.0, y + 0.25, task, va="center", fontsize=12)
-        chips(2.6, y, dims, core)
-        ax.annotate(
-            "", (5.55, y + 0.25), (5.0, y + 0.25), arrowprops=dict(arrowstyle="->", color=edge)
-        )
-        loop = [d for d in dims if d not in core]
+        chips(2.6, y, "tzyx", core)
+        arrow(5.15, 5.6, y + 0.25)
         chips(5.75, y, loop + list(core), core)
         ax.plot([5.75 + 0.62 * len(loop) - 0.06] * 2, [y - 0.08, y + 0.58], color=edge, lw=1)
-        ax.text(9.2, y + 0.25, entry, va="center", fontsize=12, family="monospace")
-    ax.text(5.75, 0.38, "blocks | kernel axes", fontsize=10, style="italic")
-
-    ax.add_patch(
-        FancyBboxPatch(
-            (0.0, 0.0),
-            12,
-            0.3,
-            boxstyle="round,pad=0,rounding_size=0.06",
-            facecolor="#fde9c9",
-            edgecolor=edge,
-            lw=0.8,
-        )
-    )
+        arrow(8.4, 8.8, y + 0.25)
+        ax.text(8.9, y + 0.25, kernel, va="center", fontsize=11, family="monospace")
+        ax.text(13.9, y + 0.25, entry, va="center", ha="right", fontsize=11, family="monospace")
     ax.text(
-        6.0,
-        0.15,
-        "all through apply_ufunc_ctl, under ParallelControl: num_workers, num_kernels, num_threads",
-        ha="center",
-        va="center",
-        fontsize=11,
+        0.0,
+        0.0,
+        "The working dimensions (orange) are moved last by xarray; "
+        "a block is a transposed view, copied when the kernel needs it contiguous.\n"
+        "All the entry points call apply_ufunc_ctl, under ParallelControl "
+        "(num_workers, num_kernels, num_threads).",
+        fontsize=10.5,
+        va="bottom",
     )
     fig.tight_layout()
     fig.savefig(outfile, dpi=110)
