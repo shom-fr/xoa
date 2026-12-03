@@ -17,7 +17,7 @@ import xoa
 from xoa import exceptions
 from xoa.core import parallel as cparallel
 from xoa.core.parallel import ParallelControl, get_active_control, get_control
-from xoa.grid import map_along_dim
+from xoa.parallel import apply_ufunc_along_dim
 
 
 def test_invalid_settings():
@@ -111,7 +111,7 @@ def test_map_along_dim_blocks_run_under_the_control():
 
     da = xr.DataArray(np.ones((6, 4)), dims=("t", "z")).chunk(t=2)
     with ParallelControl(num_workers=2, num_kernels=1, num_threads=1):
-        out = map_along_dim(kernel, da, "z")
+        out = apply_ufunc_along_dim(kernel, da, "z")
         out.compute()
     assert seen == {1}
     assert out.dims == da.dims

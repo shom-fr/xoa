@@ -56,7 +56,7 @@ from .core.regrid import (  # noqa
     linear1d,
     nearest1d,
 )
-from .parallel import apply_along_dims, apply_ufunc_ctl
+from .parallel import apply_ufunc_along_dim, apply_ufunc_ctl, apply_ufunc_over_dims
 
 # warnings.warn("The 'xoa.interp' module is deprecated in favour of the 'xoa.core.interp' module")
 
@@ -212,7 +212,7 @@ def grid2loc(da, loc, compat="warn"):
 
 
 def _isoslice_along_axis_(var, values, isoval, axis, reverse):
-    """Call the isoslice kernel and keep the axis with a size of 1, for map_along_dim"""
+    """Call the isoslice kernel and keep the axis with a size of 1, for apply_ufunc_along_dim"""
     return np.expand_dims(core_isoslice(var, values, isoval, reverse, axis=axis), axis)
 
 
@@ -256,7 +256,7 @@ def isoslice(da, values, isoval, dim, reverse=False, dask='parallelized', **kwar
     See Also
     --------
     xoa.core.interp.isoslice
-    xoa.grid.map_along_dim
+    xoa.parallel.apply_ufunc_along_dim
     """
 
     assert dim in da.dims
@@ -265,7 +265,7 @@ def isoslice(da, values, isoval, dim, reverse=False, dask='parallelized', **kwar
         isoval = xr.DataArray(isoval)
 
     # Along the dimension, which is then removed
-    da_out = xgrid.map_along_dim(
+    da_out = apply_ufunc_along_dim(
         _isoslice_along_axis_, da, dim, values, isoval, out_size=1, reverse=reverse
     ).squeeze(dim, drop=True)
 
@@ -515,7 +515,7 @@ class Interpolator:
         if not self.core_interp.has_weights:
             self.compute_weights()
 
-        result = apply_along_dims(
+        result = apply_ufunc_over_dims(
             self.core_interp.interp,
             src_ds,
             self.src_grid["dims"],

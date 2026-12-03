@@ -29,7 +29,7 @@ import xarray as xr
 
 import xoa
 from xoa.core.parallel import ParallelControl
-from xoa.grid import map_along_dim
+from xoa.parallel import apply_ufunc_along_dim
 from xoa.regrid import regrid1d
 
 xr.set_options(display_style="text")
@@ -97,7 +97,7 @@ def probe(workers, kernels, threads):
         return block
 
     with ParallelControl(num_workers=workers, num_kernels=kernels, num_threads=threads):
-        map_along_dim(kernel, temp.isel(x=slice(0, 10)), "s_rho").compute()
+        apply_ufunc_along_dim(kernel, temp.isel(x=slice(0, 10)), "s_rho").compute()
     return state["max"], sorted(state["threads"])
 
 

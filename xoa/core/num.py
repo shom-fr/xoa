@@ -96,7 +96,7 @@ def map_last_axis(func, arrays, n_out=None, dtype=None):
 
     It is the adapter of the kernels that take the working axis first, like those of
     :mod:`xoa.core.tide` and :mod:`xoa.core.signal`, to the blocks of
-    :func:`xoa.grid.map_along_dim`: the points are flattened and the kernel is called once.
+    :func:`xoa.parallel.apply_ufunc_along_dim`: the points are flattened and the kernel is called once.
     The kernels that take an ``axis``, like those of :mod:`xoa.core.regrid`, do not need it.
 
     Parameters

@@ -19,7 +19,7 @@ with numpy and dask arrays, and how to choose the dask scheduler.
     warnings.simplefilter("ignore")
     import numpy as np
     import xarray as xr
-    from xoa import grid
+    from xoa import grid, parallel
     from xoa.core import num
 
 The short version
@@ -68,7 +68,7 @@ where ``mouter`` and ``minner`` are 1 or the full sizes, so that a depth of dime
     views, outer, inner = num.broadcast_along_axis(data, depth, levels, axis=1)
     [view.shape for view in views]
 
-At the xarray level, :func:`xoa.grid.map_along_dim` gives the arrays to such a function
+At the xarray level, :func:`xoa.parallel.apply_ufunc_along_dim` gives the arrays to such a function
 with the working dimension last and all the other dimensions in the same order, and processes
 the dask arrays block by block with :func:`xoa.parallel.apply_ufunc_ctl`:
 
@@ -78,7 +78,7 @@ the dask arrays block by block with :func:`xoa.parallel.apply_ufunc_ctl`:
         return np.repeat(data, 2, axis=axis)
 
     da = xr.DataArray(np.ones((3, 4, 5)), dims=("time", "z", "x"))
-    grid.map_along_dim(double, da, "z", out_size=8).dims
+    parallel.apply_ufunc_along_dim(double, da, "z", out_size=8).dims
 
 This is used by :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`,
 :func:`xoa.interp.isoslice` and :func:`xoa.thermdyn.get_n2`.
@@ -175,7 +175,7 @@ Three settings share the cpus and the memory, and are gathered in
 
 Without a control, each dask worker would run its kernel with all the numba threads,
 which oversubscribes the cpus. The blocks of :func:`xoa.parallel.apply_ufunc_ctl` and of the
-functions built on it, like :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`,
+functions built on it, like :func:`xoa.parallel.apply_ufunc_along_dim` and :func:`xoa.parallel.apply_ufunc_over_dims`,
 hence those of the regridding, the interpolations and the tidal analyses, always run under
 the active control. The default is 2 workers, as many kernels as workers (automatic) and the cpus divided by
 the number of kernels for the threads (automatic). ``0`` means automatic for the workers too:
@@ -338,7 +338,7 @@ Appendix: the paths of a computation
     :width: 60%
     :alt: The layers between the public functions and the kernels
 
-    The layers: :func:`xoa.grid.map_along_dim` and :func:`xoa.parallel.apply_along_dims`
+    The layers: :func:`xoa.parallel.apply_ufunc_along_dim` and :func:`xoa.parallel.apply_ufunc_over_dims`
     are built on :func:`xoa.parallel.apply_ufunc_ctl`, which runs the blocks of
     :func:`xarray.apply_ufunc` under the parallel control.
 
@@ -354,6 +354,6 @@ Appendix: the paths of a computation
     the vertical kernels copy it when ``z`` is not the last axis in memory, as in ``(t, z, y, x)``.
 
 The entry is chosen as explained in :mod:`xoa.parallel`. Use
-:func:`xoa.grid.map_along_dim` for one working dimension and coordinates with some of the
-dimensions, :func:`xoa.parallel.apply_along_dims` for one or several working dimensions and a
+:func:`xoa.parallel.apply_ufunc_along_dim` for one working dimension and coordinates with some of the
+dimensions, :func:`xoa.parallel.apply_ufunc_over_dims` for one or several working dimensions and a
 single array, and :func:`xoa.parallel.apply_ufunc_ctl` for anything else.

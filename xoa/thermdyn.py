@@ -13,13 +13,12 @@ import xarray as xr
 
 from . import coords as xcoords
 from . import exceptions
-from . import grid as xgrid
 from . import meta as xmeta
 from . import misc as xmisc
 from . import regrid as xregrid
 from .core import num as cnum
 from .core import thermdyn as cthermdyn
-from .parallel import apply_ufunc_ctl
+from .parallel import apply_ufunc_along_dim, apply_ufunc_ctl
 
 # def _get_array_(ds, func, variants, variant, errors, name):
 #     if not variant:
@@ -680,7 +679,7 @@ def get_n2(temp, sal, z=None, lat=None, lon=None, temp_kind=None, sal_kind=None)
     z, lat, lon = _get_zlatlon_(temp, z, lat, lon)
     # Along the vertical dimension
     lat, lon = (c if isinstance(c, xr.DataArray) else xr.DataArray(c) for c in (lat, lon))
-    n2 = xgrid.map_along_dim(
+    n2 = apply_ufunc_along_dim(
         cthermdyn.n2_at_levels,
         temp_c,
         zdim,

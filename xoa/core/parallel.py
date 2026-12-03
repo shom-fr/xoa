@@ -88,7 +88,7 @@ class ParallelControl:
     """Control the number of workers, simultaneous kernels and threads
 
     It is a context manager: the functions that build dask graphs of blocks, like
-    :func:`xoa.grid.map_along_dim`, wrap their block function with the control
+    :func:`xoa.parallel.apply_ufunc_along_dim`, wrap their block function with the control
     that is active when they are called, or with the one of the ``parallel`` options.
     The kernel and thread settings stay attached to the graph, so the computation may
     happen after leaving the context, but the number of workers only applies to the

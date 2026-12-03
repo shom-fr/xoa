@@ -17,16 +17,16 @@ and run them under the parallel control.
     * - :func:`apply_ufunc_ctl`
       - Any function of several arrays with their own core dimensions, like the diagnostics
         of :mod:`xoa.dyn`. It is :func:`xarray.apply_ufunc` with the control.
-    * - :func:`xoa.grid.map_along_dim`
+    * - :func:`apply_ufunc_along_dim`
       - A kernel along one dimension, with coordinates that have some of the dimensions, like
         a vertical regridding. The kernel takes an ``axis`` (``-1``) and arrays of the same rank.
-    * - :func:`apply_along_dims`
+    * - :func:`apply_ufunc_over_dims`
       - A kernel of one array or dataset that works on one or several dimensions, like a
         horizontal regridding. The kernel takes the array alone.
     * - :func:`xoa.core.num.map_last_axis`
       - Not xarray: a kernel that takes its working axis *first*, like those of
         :mod:`xoa.core.tide` and :mod:`xoa.core.signal`, inside the block function of
-        :func:`xoa.grid.map_along_dim`. The kernels with an ``axis`` do not need it.
+        :func:`apply_ufunc_along_dim`. The kernels with an ``axis`` do not need it.
 """
 
 # Copyright 2020-2026 Shom
@@ -44,6 +44,7 @@ and run them under the parallel control.
 # limitations under the License.
 import functools
 
+import numpy as np
 import xarray as xr
 
 from . import exceptions
@@ -58,7 +59,8 @@ from .core.parallel import (  # noqa
 
 __all__ = [
     "apply_ufunc_ctl",
-    "apply_along_dims",
+    "apply_ufunc_along_dim",
+    "apply_ufunc_over_dims",
     "add_parallel_arguments",
     "get_control_from_args",
     "ParallelControl",
@@ -129,7 +131,135 @@ def apply_ufunc_ctl(func, *args, input_core_dims=None, output_dtypes=None, **kwa
     )
 
 
-def apply_along_dims(func, obj, dims, out_dims, out_sizes, dtype=None, **kwargs):
+def apply_ufunc_along_dim(
+    func, da, dim, *coords, out_dim=None, out_size=None, dtype=None, **kwargs
+):
+    """Apply a function along a dimension, under the parallel control
+
+    This is :func:`apply_ufunc_ctl` for functions that work along one dimension
+    of several arrays, like a vertical interpolation: the working dimension is the last axis
+    of the blocks, and the other dimensions of the arrays are broadcasted against each other.
+    The block functions that work on the dimension in place, like those of
+    :func:`xoa.core.num.broadcast_along_axis`, are called with ``axis=-1``.
+
+    The coordinates, like the input and output coordinates of an interpolation,
+    may have any subset of the dimensions of the data array, plus other ones,
+    which are put first in the output. Those that don't have the working
+    dimension get a size of 1 along it.
+    Dask arrays are processed block by block: only the working dimension must be a
+    single chunk, and the other chunks are kept.
+    The kernels of the blocks run under the :class:`~xoa.core.parallel.ParallelControl`
+    that is active, or that of the ``parallel`` options.
+
+    Parameters
+    ----------
+    func: callable
+        Function called as ``func(data, *coords, axis=-1, **kwargs)`` with numpy
+        arrays that have the same number of axes, the last one being the working
+        dimension, and a size of 1 along the dimensions they don't have.
+        It returns an array whose last axis is the output dimension.
+    da: xarray.DataArray
+        Data array
+    dim: str
+        Working dimension
+    coords: xarray.DataArray
+        Other arrays, which may have `dim` or `out_dim`, or none of them like
+        the latitudes for a vertical dimension
+    out_dim: str, None
+        Output dimension, which defaults to `dim`
+    out_size: int, None
+        Output size along `out_dim`, which defaults to the size of the coordinates
+        along `out_dim` if any, else to the size of `da` along `dim`
+    dtype: None, numpy.dtype
+        Output data type, which defaults to the type of `da` if it is a float,
+        else to float64. The result of `func` is converted to it, for numpy and
+        dask arrays alike.
+    kwargs: dict
+        Extra keywords are passed to `func`
+
+    Return
+    ------
+    xarray.DataArray
+        Array with the dimensions of `da`, `dim` being replaced by `out_dim`,
+        and the other dimensions of the coordinates first.
+        Its coordinates are those of `da` that don't have `dim`, and its name and
+        attributes are those of `da`.
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        import numpy as np, xarray as xr
+        @suppress
+        from xoa.parallel import apply_ufunc_along_dim
+        def double(data, axis):
+            return np.repeat(data, 2, axis=axis)
+
+        da = xr.DataArray(np.ones((3, 4, 5)), dims=("time", "z", "x"))
+        apply_ufunc_along_dim(double, da, "z", out_size=8).dims
+
+    See also
+    --------
+    apply_ufunc_ctl
+    apply_ufunc_over_dims
+    xoa.core.num.broadcast_along_axis
+    xoa.regrid.regrid1d
+    """
+    out_dim = out_dim or dim
+    if out_size is None:
+        out_size = next((c.sizes[out_dim] for c in coords if out_dim in c.dims), da.sizes[dim])
+    dtype = num.get_float_dtype(da) if dtype is None else np.dtype(dtype)
+
+    # Working dimension of each array: the input one, or the output one for the output coordinates
+    arrays = [da, *coords]
+    core_dims = []
+    for arr in arrays:
+        if out_dim != dim and dim in arr.dims and out_dim in arr.dims:
+            raise exceptions.XoaError(f"An array cannot have both '{dim}' and '{out_dim}'")
+        core_dims.append([d for d in dict.fromkeys((dim, out_dim)) if d in arr.dims])
+    extra = []
+    for arr in coords:
+        extra.extend(
+            d for d in arr.dims if d not in da.dims and d not in (dim, out_dim) and d not in extra
+        )
+    out_dims = tuple(extra) + tuple(out_dim if d == dim else d for d in da.dims)
+
+    # xarray puts the other dimensions in the order they appear in the arrays, which may differ from
+    # that of the output, like for the depth of a data array and the temperature of a coordinate:
+    # the blocks are viewed in the order of the output, so that they stay contiguous
+    loop_dims = []
+    for arr, core in zip(arrays, core_dims):
+        loop_dims.extend(d for d in arr.dims if d not in core and d not in loop_dims)
+    out_loop = [d for d in out_dims if d != out_dim]
+    perm = [loop_dims.index(d) for d in out_loop] + [len(loop_dims)]
+    inverse = np.argsort(perm)
+
+    def block(*blocks, **kw):
+        # All the arrays get the same number of axes, with a size of 1 for the missing dimensions,
+        # and the working dimension last
+        blocks = [b if core else b[..., None] for b, core in zip(blocks, core_dims)]
+        blocks = [b.reshape((1,) * (len(perm) - b.ndim) + b.shape).transpose(perm) for b in blocks]
+        out = np.asarray(func(*blocks, axis=-1, **kw)).astype(dtype, copy=False)
+        return out.transpose(inverse)
+
+    # The variables have no coordinates to align, which are those of the data array
+    out = apply_ufunc_ctl(
+        block,
+        *(arr.variable for arr in arrays),
+        input_core_dims=core_dims,
+        output_core_dims=[[out_dim]],
+        exclude_dims={d for d in (dim, out_dim) if any(d in core for core in core_dims)},
+        kwargs=kwargs,
+        output_dtypes=[dtype],
+        dask_gufunc_kwargs={"output_sizes": {out_dim: out_size}},
+    ).transpose(*out_dims)
+
+    coords = {name: coord for name, coord in da.coords.items() if dim not in coord.dims}
+    return xr.DataArray(out.data, dims=out_dims, coords=coords, name=da.name, attrs=da.attrs)
+
+
+def apply_ufunc_over_dims(func, obj, dims, out_dims, out_sizes, dtype=None, **kwargs):
     """Apply a function along dimensions to the variables of an object that have them
 
     The variables that have all the dimensions `dims` go through :func:`apply_ufunc_ctl`, the
