@@ -1,11 +1,10 @@
 """Generate files to declare and list default meta configurations"""
 
-import os
 import logging
+import os
 
 import xoa.meta
 import xoa.meta.configs
-
 
 skip_keys = ["inherit", "processed"]
 
@@ -61,12 +60,10 @@ def genrst(app):
 
     # Data vars and coordinates
     for meta_cat in ["data_vars", "coords"]:
-
         rst_tables[meta_cat] = ".. list-table::\n\n"
 
         logging.info(f"Generating rst files for xoa.meta {meta_cat} specs")
         for meta_name in meta_specs[meta_cat]:
-
             decdir = os.path.join(gendir, meta_cat)
             if not os.path.exists(decdir):
                 os.makedirs(decdir)
@@ -96,7 +93,6 @@ def genrst(app):
     # Other sections
     rst_tables["sections"] = ".. list-table::\n\n"
     for section in "register", "sglocator", "vertical", "accessors":
-
         logging.info(f"Generating rst files for xoa.meta {section} specs")
         with open(os.path.join(gendir, section + ".rst"), "w") as f:
             title = f':class:`~xoa.meta.MetaSpecs` [``"{section}"``]'
@@ -112,9 +108,7 @@ def genrst(app):
 
     # Write the index.txt
     with open(os.path.join(gendir, "index.txt"), "w") as f:
-
         for key, title in cat_titles.items():
-
             # Title
             title = title + "\n" + len(title) * "\""
             f.write(f".. _appendix.meta.{key}:\n\n" + title + "\n\n")

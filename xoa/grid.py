@@ -26,7 +26,7 @@ from . import exceptions, meta, misc
 from . import geo as xgeo
 from .core import grid as cgrid
 from .core import num as cnum
-from .parallel import apply_ufunc_ctl
+from .parallel import apply_ufunc_along_dim
 
 
 def apply_along_dim(
@@ -148,129 +148,13 @@ def apply_along_dim(
     return dso
 
 
-def map_along_dim(func, da, dim, *coords, out_dim=None, out_size=None, dtype=None, **kwargs):
-    """Apply a function along a dimension, under the parallel control
-
-    This is :func:`xoa.parallel.apply_ufunc_ctl` for functions that work along one dimension
-    of several arrays, like a vertical interpolation: the working dimension is the last axis
-    of the blocks, and the other dimensions of the arrays are broadcasted against each other.
-    The block functions that work on the dimension in place, like those of
-    :func:`xoa.core.num.broadcast_along_axis`, are called with ``axis=-1``.
-
-    The coordinates, like the input and output coordinates of an interpolation,
-    may have any subset of the dimensions of the data array, plus other ones,
-    which are put first in the output. Those that don't have the working
-    dimension get a size of 1 along it.
-    Dask arrays are processed block by block: only the working dimension must be a
-    single chunk, and the other chunks are kept.
-    The kernels of the blocks run under the :class:`~xoa.core.parallel.ParallelControl`
-    that is active, or that of the ``parallel`` options.
-
-    Parameters
-    ----------
-    func: callable
-        Function called as ``func(data, *coords, axis=-1, **kwargs)`` with numpy
-        arrays that have the same number of axes, the last one being the working
-        dimension, and a size of 1 along the dimensions they don't have.
-        It returns an array whose last axis is the output dimension.
-    da: xarray.DataArray
-        Data array
-    dim: str
-        Working dimension
-    coords: xarray.DataArray
-        Other arrays, which may have `dim` or `out_dim`, or none of them like
-        the latitudes for a vertical dimension
-    out_dim: str, None
-        Output dimension, which defaults to `dim`
-    out_size: int, None
-        Output size along `out_dim`, which defaults to the size of the coordinates
-        along `out_dim` if any, else to the size of `da` along `dim`
-    dtype: None, numpy.dtype
-        Output data type, which defaults to the type of `da` if it is a float,
-        else to float64. The result of `func` is converted to it, for numpy and
-        dask arrays alike.
-    kwargs: dict
-        Extra keywords are passed to `func`
-
-    Return
-    ------
-    xarray.DataArray
-        Array with the dimensions of `da`, `dim` being replaced by `out_dim`,
-        and the other dimensions of the coordinates first.
-        Its coordinates are those of `da` that don't have `dim`, and its name and
-        attributes are those of `da`.
-
-    Example
-    -------
-    .. ipython:: python
-
-        @suppress
-        import numpy as np, xarray as xr
-        @suppress
-        from xoa.grid import map_along_dim
-        def double(data, axis):
-            return np.repeat(data, 2, axis=axis)
-
-        da = xr.DataArray(np.ones((3, 4, 5)), dims=("time", "z", "x"))
-        map_along_dim(double, da, "z", out_size=8).dims
-
-    See also
-    --------
-    xoa.parallel.apply_ufunc_ctl
-    xoa.core.num.broadcast_along_axis
-    xoa.regrid.regrid1d
-    """
-    out_dim = out_dim or dim
-    if out_size is None:
-        out_size = next((c.sizes[out_dim] for c in coords if out_dim in c.dims), da.sizes[dim])
-    dtype = cnum.get_float_dtype(da) if dtype is None else np.dtype(dtype)
-
-    # Working dimension of each array: the input one, or the output one for the output coordinates
-    arrays = [da, *coords]
-    core_dims = []
-    for arr in arrays:
-        if out_dim != dim and dim in arr.dims and out_dim in arr.dims:
-            raise exceptions.XoaError(f"An array cannot have both '{dim}' and '{out_dim}'")
-        core_dims.append([d for d in dict.fromkeys((dim, out_dim)) if d in arr.dims])
-    extra = []
-    for arr in coords:
-        extra.extend(
-            d for d in arr.dims if d not in da.dims and d not in (dim, out_dim) and d not in extra
-        )
-    out_dims = tuple(extra) + tuple(out_dim if d == dim else d for d in da.dims)
-
-    # xarray puts the other dimensions in the order they appear in the arrays, which may differ from
-    # that of the output, like for the depth of a data array and the temperature of a coordinate:
-    # the blocks are viewed in the order of the output, so that they stay contiguous
-    loop_dims = []
-    for arr, core in zip(arrays, core_dims):
-        loop_dims.extend(d for d in arr.dims if d not in core and d not in loop_dims)
-    out_loop = [d for d in out_dims if d != out_dim]
-    perm = [loop_dims.index(d) for d in out_loop] + [len(loop_dims)]
-    inverse = np.argsort(perm)
-
-    def block(*blocks, **kw):
-        # All the arrays get the same number of axes, with a size of 1 for the missing dimensions,
-        # and the working dimension last
-        blocks = [b if core else b[..., None] for b, core in zip(blocks, core_dims)]
-        blocks = [b.reshape((1,) * (len(perm) - b.ndim) + b.shape).transpose(perm) for b in blocks]
-        out = np.asarray(func(*blocks, axis=-1, **kw)).astype(dtype, copy=False)
-        return out.transpose(inverse)
-
-    # The variables have no coordinates to align, which are those of the data array
-    out = apply_ufunc_ctl(
-        block,
-        *(arr.variable for arr in arrays),
-        input_core_dims=core_dims,
-        output_core_dims=[[out_dim]],
-        exclude_dims={d for d in (dim, out_dim) if any(d in core for core in core_dims)},
-        kwargs=kwargs,
-        output_dtypes=[dtype],
-        dask_gufunc_kwargs={"output_sizes": {out_dim: out_size}},
-    ).transpose(*out_dims)
-
-    coords = {name: coord for name, coord in da.coords.items() if dim not in coord.dims}
-    return xr.DataArray(out.data, dims=out_dims, coords=coords, name=da.name, attrs=da.attrs)
+def map_along_dim(*args, **kwargs):
+    """Deprecated, use :func:`xoa.parallel.apply_ufunc_along_dim`"""
+    exceptions.xoa_warn(
+        "map_along_dim is deprecated. Please use xoa.parallel.apply_ufunc_along_dim instead",
+        "deprecation",
+    )
+    return apply_ufunc_along_dim(*args, **kwargs)
 
 
 def _lon_names_(da, name_kwargs=None):
@@ -305,10 +189,16 @@ def _pad_(da, dim, pad_width, mode, lon=False, **kwargs):
     pad_width1 = pad_width[-1]
 
     if _fast_pad_(da, mode, kwargs, lon):
-        data = cgrid.pad(
-            da.values, da.get_axis_num(dim), (pad_width0, pad_width1), mode, lon=lon, **kwargs
+        return apply_ufunc_along_dim(
+            cgrid.pad,
+            da,
+            dim,
+            out_size=da.sizes[dim] + pad_width0 + pad_width1,
+            width=(pad_width0, pad_width1),
+            mode=mode,
+            lon=lon,
+            **kwargs,
         )
-        return xr.DataArray(data, dims=da.dims)
 
     if mode != "linear_extrap":
         return da.pad({dim: (pad_width0, pad_width1)}, mode=mode, **kwargs)
@@ -383,7 +273,7 @@ def pad(
 
 def _get_centers_(da, dim, lon=False):
     if cnum.is_float(da) or lon:
-        return xr.DataArray(cgrid.centers(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.centers, da, dim, out_size=da.sizes[dim] - 1, lon=lon)
     dao = da.isel({dim: slice(None, -1)})
     dao = dao + 0.5 * da.diff(dim).data
     return dao
@@ -422,7 +312,7 @@ def get_centers(da, dim):
 
 def _get_edges_(da, dim, mode, lon=False, **kwargs):
     if mode == "linear_extrap" and (cnum.is_float(da) or lon):
-        return xr.DataArray(cgrid.edges(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.edges, da, dim, out_size=da.sizes[dim] + 1, lon=lon)
     da = _pad_(da, dim, {dim: 1}, mode, lon, **kwargs)
     return _get_centers_(da, dim, lon)
 
@@ -494,8 +384,7 @@ class shift_directions(misc.IntEnumChoices, metaclass=misc.XEnumMeta):
 
 def _shift_(da, dim, direction, mode, lon=False, **kwargs):
     if mode in ("edge", "linear_extrap") and (cnum.is_float(da) or lon) and not kwargs:
-        data = cgrid.shift(da.values, da.get_axis_num(dim), direction, mode, lon)
-        return xr.DataArray(data, dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.shift, da, dim, direction=direction, mode=mode, lon=lon)
     pad_width = (1, 0) if direction < 0 else (0, 1)
     return _get_centers_(_pad_(da, dim, {dim: pad_width}, mode, lon, **kwargs), dim, lon)
 
@@ -547,7 +436,7 @@ shift.__doc__ = shift.__doc__.format(**locals())
 
 def _diff_(da, dim, lon=False):
     if cnum.is_float(da) or lon:
-        return xr.DataArray(cgrid.diff(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.diff, da, dim, out_size=da.sizes[dim] - 1, lon=lon)
     return da.diff(dim)
 
 
@@ -582,11 +471,15 @@ def diff(da, dim):
     )
 
 
+def _gradient_block_(data, coord, axis):
+    # The coordinate has a size of 1 along the dimensions it lacks: 1D if it only has the last one
+    if coord.size == coord.shape[axis]:
+        coord = coord.reshape(-1)
+    return cgrid.gradient(data, coord, axis)
+
+
 def _gradient_(da, dim, coord):
-    if coord.dims != (dim,):
-        coord = coord.broadcast_like(da).transpose(*da.dims)
-    data = cgrid.gradient(da.values, coord.values, da.get_axis_num(dim))
-    return xr.DataArray(data, dims=da.dims)
+    return apply_ufunc_along_dim(_gradient_block_, da, dim, coord, out_size=da.sizes[dim] - 1)
 
 
 def gradient(da, dim, coord=None):

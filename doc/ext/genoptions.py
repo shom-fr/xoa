@@ -1,13 +1,12 @@
 """Generate files to declare and list xoa options"""
 
-import os
 import logging
+import os
 
 from configobj import ConfigObj
 from validate import Validator
 
 import xoa.options
-
 
 decl_format = """.. xoaoption:: {optname}
 

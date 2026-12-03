@@ -19,10 +19,10 @@ Tidal diagnostics: form number, high waters, skew surge, tidal range and atlas
 import numpy as np
 import xarray as xr
 
-from .. import grid as xgrid
 from ..core import num as cnum
 from ..core import signal as signal_core
 from ..core import tide as tide_core
+from ..parallel import apply_ufunc_along_dim
 from .data import get_time_dim
 
 # %% diagnostics
@@ -37,7 +37,7 @@ def _apply_kernel_(func, dtype, template, *others, time_dim=None, **kwargs):
     def block(*arrs, axis):
         return cnum.map_last_axis(lambda *a: func(*a, **kwargs), arrs)
 
-    out = xgrid.map_along_dim(block, template, time_dim, *others, dtype=dtype)
+    out = apply_ufunc_along_dim(block, template, time_dim, *others, dtype=dtype)
     out.attrs = {}
     return out.assign_coords({k: c for k, c in template.coords.items() if time_dim in c.dims})
 

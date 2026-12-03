@@ -34,7 +34,7 @@ from .core.regrid import XYRegridder as CoreXYRegridder
 
 # Backward compat
 from .interp import grid2loc, isoslice  # noqa
-from .parallel import apply_along_dims
+from .parallel import apply_ufunc_along_dim, apply_ufunc_over_dims
 
 # %% 1D
 
@@ -143,7 +143,7 @@ def regrid1d(
     When they both have a ``positive`` attribute, like a depth that is positive down
     and a ``z`` that is positive up, the input coordinate is negated
     if they differ.
-    The function is applied with :func:`xoa.grid.map_along_dim`, which processes dask
+    The function is applied with :func:`xoa.parallel.apply_ufunc_along_dim`, which processes dask
     arrays by blocks: only the working dimension must be a single chunk.
     The core computation is performed by the numba-accelerated routines
     of :mod:`xoa.core.regrid`.
@@ -216,7 +216,7 @@ def regrid1d(
     xoa.core.regrid.hermit1d
     xoa.core.regrid.cellave1d
     xoa.core.regrid.extrap1d
-    xoa.grid.map_along_dim
+    xoa.parallel.apply_ufunc_along_dim
     """
     # Ensure nanosecond precision for datetime coordinates
     da = xcoords.ensure_ns_datetime(da)
@@ -315,7 +315,7 @@ def regrid1d(
         func_kwargs.update(drop_na=drop_na, maxgap=maxgap)
 
     # Apply along the dimension
-    da_out = xgrid.map_along_dim(
+    da_out = apply_ufunc_along_dim(
         getattr(regrid, func_name),
         da,
         dim_in,
@@ -375,14 +375,14 @@ def extrap1d(da, dim, mode, dask='parallelized'):
     --------
     regrid1d
     xoa.core.regrid.extrap1d
-    xoa.grid.map_along_dim
+    xoa.parallel.apply_ufunc_along_dim
     """
     if isinstance(da, xr.Dataset):
         return da.map(
             lambda var: extrap1d(var, dim, mode, dask) if dim in var.dims else var,
             keep_attrs=True,
         )
-    da_out = xgrid.map_along_dim(regrid.extrap1d, da, dim, mode=str(extrap_modes[mode]))
+    da_out = apply_ufunc_along_dim(regrid.extrap1d, da, dim, mode=str(extrap_modes[mode]))
     da_out = da_out.assign_coords(da.coords)
     da_out.attrs.update(da.attrs)
     da_out.encoding.update(da.encoding)
@@ -620,7 +620,7 @@ class Regridder:
             src_ds.chunks and not self.core_regridder.has_weights
         ):  # not from the threads of the blocks
             self.core_regridder.compute_weights()
-        ds_xy = apply_along_dims(
+        ds_xy = apply_ufunc_over_dims(
             self.core_regridder.regrid,
             src_ds,
             self.src_grid["dims"],

@@ -32,8 +32,8 @@ set by the ``parallel`` options or by a ``with ParallelControl(...)`` context, s
 :ref:`indepth.performance`.
 
 - Choose the function that runs a kernel from the table of :mod:`xoa.parallel`:
-  :func:`xoa.grid.map_along_dim` for a dimension with coordinates,
-  :func:`xoa.parallel.apply_along_dims` for the last axes of one array or dataset,
+  :func:`xoa.parallel.apply_ufunc_along_dim` for a dimension with coordinates,
+  :func:`xoa.parallel.apply_ufunc_over_dims` for the last axes of one array or dataset,
   :func:`xoa.parallel.apply_ufunc_ctl` otherwise. Never call :func:`xarray.apply_ufunc` yourself: they run
   the kernel of dask blocks under the control, since every dask worker would otherwise run it with
   all the cpus, and do nothing on numpy arrays, which keep all the threads. Only

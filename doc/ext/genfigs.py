@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
 """
 To generate the explanatory figures of the in-depth guides during the documentation compilation
 """
@@ -7,14 +6,14 @@ To generate the explanatory figures of the in-depth guides during the documentat
 import os
 import sys
 
-import numpy as np
 import matplotlib
+import numpy as np
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch, Polygon
 
-from xoa.core.grid import centers2edges, edges2bounds, create_rotated_grid
+from xoa.core.grid import centers2edges, create_rotated_grid, edges2bounds
 from xoa.core.poly import clip_polygon, spherical_area
 from xoa.core.spline import compute_cubic_weights_1d, compute_frac_indices, hermite_basis
 
@@ -384,8 +383,8 @@ def gen_dask_threads(outfile):
 
 def gen_parallel_paths(outfile):
     """Figure of the paths from the public functions to the kernels, with the dimensions"""
-    fig, ax = plt.subplots(figsize=(10.6, 6.7))
-    ax.set(xlim=(0, 14.6), ylim=(-0.2, 8.6))
+    fig, ax = plt.subplots(figsize=(11.6, 6.7))
+    ax.set(xlim=(0, 15.8), ylim=(-0.2, 8.6))
     ax.axis("off")
     blue, orange, edge = "#cde9f5", "#f6a35a", "#1f3a5f"
 
@@ -412,21 +411,29 @@ def gen_parallel_paths(outfile):
     for x, label in (
         (0.0, "You call"),
         (4.6, "Entry point"),
-        (6.6, "Field"),
-        (9.2, "Block"),
-        (11.9, "Kernel reads"),
+        (7.8, "Field"),
+        (10.4, "Block"),
+        (13.1, "Kernel reads"),
     ):
         ax.text(x, 8.3, label, fontsize=12, style="italic")
 
     vert = ("m", "z", "1")  # blocks have z last: (outer, z, inner=1)
     rows = [
-        ("regrid1d, extrap1d", "core.regrid.<method>1d", "map_along_dim", "tzyx", "z", "z", vert),
-        ("isoslice", "core.isoslice", "map_along_dim", "tzyx", "z", "z", vert),
-        ("get_n2", "core.thermdyn.n2_at_levels", "map_along_dim", "tzyx", "z", "z", vert),
+        (
+            "regrid1d, extrap1d",
+            "core.regrid.<method>1d",
+            "apply_ufunc_along_dim",
+            "tzyx",
+            "z",
+            "z",
+            vert,
+        ),
+        ("isoslice", "core.isoslice", "apply_ufunc_along_dim", "tzyx", "z", "z", vert),
+        ("get_n2", "core.thermdyn.n2_at_levels", "apply_ufunc_along_dim", "tzyx", "z", "z", vert),
         (
             "tide analysis, prediction",
             "core.tide.*",
-            "map_along_dim\n+ map_last_axis",
+            "apply_ufunc_along_dim\n+ map_last_axis",
             "tzyx",
             "t",
             "t",
@@ -435,7 +442,7 @@ def gen_parallel_paths(outfile):
         (
             "regrid2d, interp (2D)",
             "Regridder.regrid, Interpolator.interp",
-            "apply_along_dims",
+            "apply_ufunc_over_dims",
             "tzyx",
             "yx",
             "yx",
@@ -494,25 +501,25 @@ def gen_parallel_paths(outfile):
             4.6, y + 0.19, entry, fontsize=9.5, va="center", family="monospace", linespacing=1.0
         )
         dims = list(field)
-        chips(6.6, y, dims, core)
+        chips(7.8, y, dims, core)
         loop = [d for d in dims if d not in core]
         block = loop + list(core)
-        arrow(8.75, 9.05, y + 0.19)
-        chips(9.2, y, block, core)
+        arrow(9.95, 10.25, y + 0.19)
+        chips(10.4, y, block, core)
         if i < 3:  # the kernel adapter copies the transposed block
             ax.annotate(
                 "",
-                (11.8, y + 0.19),
-                (11.4, y + 0.19),
+                (13.0, y + 0.19),
+                (12.6, y + 0.19),
                 arrowprops=dict(arrowstyle="->", color="#c0392b", lw=2.2),
             )
-            ax.text(11.6, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
+            ax.text(12.8, y + 0.34, "copy", ha="center", fontsize=8, color="#c0392b")
         else:
-            arrow(11.4, 11.8, y + 0.19)
-        chips(11.9, y, view, set(view) & set("tzyx"))
+            arrow(12.6, 13.0, y + 0.19)
+        chips(13.1, y, view, set(view) & set("tzyx"))
     # Legend
     ly = -0.05
-    ax.plot([0, 14.6], [ly + 0.65, ly + 0.65], color="#cccccc", lw=0.8)
+    ax.plot([0, 15.8], [ly + 0.65, ly + 0.65], color="#cccccc", lw=0.8)
     chips(0.0, ly, ["z"], {"z"})
     ax.text(0.65, ly + 0.19, "working dimension, moved last by xarray", va="center", fontsize=10)
     chips(5.6, ly, ["m"])
@@ -578,7 +585,7 @@ def gen_parallel_stack(outfile):
         3.6,
         5.8,
         1.1,
-        "map_along_dim",
+        "apply_ufunc_along_dim",
         "one working dimension, coordinates with some dims:\nequal-rank blocks, kernel(..., axis=-1), dtype",
         "#cde9f5",
     )
@@ -587,7 +594,7 @@ def gen_parallel_stack(outfile):
         3.6,
         5.8,
         1.1,
-        "apply_along_dims",
+        "apply_ufunc_over_dims",
         "one array or dataset, one or several working dims:\nkernel(block), dtype",
         "#cde9f5",
     )

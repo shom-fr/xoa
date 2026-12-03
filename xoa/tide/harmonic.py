@@ -21,10 +21,10 @@ import xarray as xr
 
 from .. import dyn as xdyn
 from .. import exceptions
-from .. import grid as xgrid
 from ..core import num as cnum
 from ..core import tide as tide_core
 from ..core import time as ctime
+from ..parallel import apply_ufunc_along_dim
 from .data import (
     auto_constituents,
     equilibrium_argument,
@@ -74,7 +74,7 @@ def _predict_(func, ref, others, t_out, t_dim, long_name, dtype=float):
     def block(*arrs, axis):
         return cnum.map_last_axis(func, arrs, nt, dtype)
 
-    da = xgrid.map_along_dim(
+    da = apply_ufunc_along_dim(
         block, ref, "constituent", *others, out_dim=t_dim, out_size=nt, dtype=dtype
     )
     da = da.assign_coords({t_dim: xr.DataArray(np.asarray(t_out), dims=[t_dim])})
@@ -180,7 +180,7 @@ class TidalHarmonic:
         def block(*arrs, axis):
             return cnum.map_last_axis(func, arrs, ncoef, dtype)
 
-        return xgrid.map_along_dim(
+        return apply_ufunc_along_dim(
             block, das[0], t_dim, *das[1:], out_dim="coef", out_size=ncoef, dtype=dtype
         )
 
