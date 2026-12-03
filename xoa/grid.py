@@ -189,10 +189,16 @@ def _pad_(da, dim, pad_width, mode, lon=False, **kwargs):
     pad_width1 = pad_width[-1]
 
     if _fast_pad_(da, mode, kwargs, lon):
-        data = cgrid.pad(
-            da.values, da.get_axis_num(dim), (pad_width0, pad_width1), mode, lon=lon, **kwargs
+        return apply_ufunc_along_dim(
+            cgrid.pad,
+            da,
+            dim,
+            out_size=da.sizes[dim] + pad_width0 + pad_width1,
+            width=(pad_width0, pad_width1),
+            mode=mode,
+            lon=lon,
+            **kwargs,
         )
-        return xr.DataArray(data, dims=da.dims)
 
     if mode != "linear_extrap":
         return da.pad({dim: (pad_width0, pad_width1)}, mode=mode, **kwargs)
@@ -267,7 +273,7 @@ def pad(
 
 def _get_centers_(da, dim, lon=False):
     if cnum.is_float(da) or lon:
-        return xr.DataArray(cgrid.centers(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.centers, da, dim, out_size=da.sizes[dim] - 1, lon=lon)
     dao = da.isel({dim: slice(None, -1)})
     dao = dao + 0.5 * da.diff(dim).data
     return dao
@@ -306,7 +312,7 @@ def get_centers(da, dim):
 
 def _get_edges_(da, dim, mode, lon=False, **kwargs):
     if mode == "linear_extrap" and (cnum.is_float(da) or lon):
-        return xr.DataArray(cgrid.edges(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.edges, da, dim, out_size=da.sizes[dim] + 1, lon=lon)
     da = _pad_(da, dim, {dim: 1}, mode, lon, **kwargs)
     return _get_centers_(da, dim, lon)
 
@@ -378,8 +384,7 @@ class shift_directions(misc.IntEnumChoices, metaclass=misc.XEnumMeta):
 
 def _shift_(da, dim, direction, mode, lon=False, **kwargs):
     if mode in ("edge", "linear_extrap") and (cnum.is_float(da) or lon) and not kwargs:
-        data = cgrid.shift(da.values, da.get_axis_num(dim), direction, mode, lon)
-        return xr.DataArray(data, dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.shift, da, dim, direction=direction, mode=mode, lon=lon)
     pad_width = (1, 0) if direction < 0 else (0, 1)
     return _get_centers_(_pad_(da, dim, {dim: pad_width}, mode, lon, **kwargs), dim, lon)
 
@@ -431,7 +436,7 @@ shift.__doc__ = shift.__doc__.format(**locals())
 
 def _diff_(da, dim, lon=False):
     if cnum.is_float(da) or lon:
-        return xr.DataArray(cgrid.diff(da.values, da.get_axis_num(dim), lon), dims=da.dims)
+        return apply_ufunc_along_dim(cgrid.diff, da, dim, out_size=da.sizes[dim] - 1, lon=lon)
     return da.diff(dim)
 
 
@@ -466,11 +471,15 @@ def diff(da, dim):
     )
 
 
+def _gradient_block_(data, coord, axis):
+    # The coordinate has a size of 1 along the dimensions it lacks: 1D if it only has the last one
+    if coord.size == coord.shape[axis]:
+        coord = coord.reshape(-1)
+    return cgrid.gradient(data, coord, axis)
+
+
 def _gradient_(da, dim, coord):
-    if coord.dims != (dim,):
-        coord = coord.broadcast_like(da).transpose(*da.dims)
-    data = cgrid.gradient(da.values, coord.values, da.get_axis_num(dim))
-    return xr.DataArray(data, dims=da.dims)
+    return apply_ufunc_along_dim(_gradient_block_, da, dim, coord, out_size=da.sizes[dim] - 1)
 
 
 def gradient(da, dim, coord=None):

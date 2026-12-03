@@ -202,6 +202,38 @@ def test_shift():
     assert dae[1, 0, 1] == float(da[1, :2, :2].mean())
 
 
+@pytest.mark.parametrize(
+    "func",
+    [
+        lambda da: grid.get_centers(da, "x"),
+        lambda da: grid.get_edges(da, "x"),
+        lambda da: grid.pad(da, {"x": (2, 1)}, "linear_extrap"),
+        lambda da: grid.pad(da, {"x": 2}, "wrap"),
+        lambda da: grid.shift(da, {"x": "left"}),
+        lambda da: grid.diff(da, "x"),
+        lambda da: grid.gradient(da, "x", coord=da.x**2),
+    ],
+)
+def test_grid_functions_are_lazy(func):
+    """Dask arrays are processed block by block, also when chunked along the dimension"""
+    rng = np.random.default_rng(0)
+    da = xr.DataArray(
+        rng.normal(size=(3, 4, 5, 6)),
+        dims=("t", "z", "y", "x"),
+        coords={"x": np.arange(6.0) + 1},
+        attrs={"long_name": "Var"},
+    )
+    ref = func(da)
+    out = func(da.chunk(t=1, y=2))
+    assert out.chunks is not None
+    assert out.chunksizes["t"] == (1, 1, 1)
+    assert out.dims == ref.dims and out.attrs == ref.attrs
+    xr.testing.assert_allclose(out.compute(), ref)
+    with pytest.warns(xoa.XoaWarning, match="split in several chunks"):
+        out = func(da.chunk(x=2))
+    xr.testing.assert_allclose(out.compute(), ref)
+
+
 class TestDepthConversion:
     """Test depth conversion utilities"""
 

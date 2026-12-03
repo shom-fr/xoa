@@ -83,6 +83,7 @@ the dask arrays block by block with :func:`xoa.parallel.apply_ufunc_ctl`:
 This is used by :func:`xoa.regrid.regrid1d`, :func:`xoa.regrid.extrap1d`,
 :func:`xoa.interp.isoslice` and :func:`xoa.thermdyn.get_n2`.
 The tidal analyses, predictions and diagnostics of :mod:`xoa.tide` use it too.
+So do the numba operators of :mod:`xoa.grid`, like :func:`xoa.grid.pad` and :func:`xoa.grid.get_centers`.
 The result has the type of the data, ``float32`` for ``float32``, also when the function
 returns another type.
 

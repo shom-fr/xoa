@@ -24,6 +24,7 @@ New features
 - Add :mod:`xoa.parallel` with :func:`xoa.parallel.apply_ufunc_ctl`, the only way to call :func:`xarray.apply_ufunc` in xoa, which runs the blocks under the parallel control, and :func:`xoa.parallel.apply_ufunc_over_dims`, which applies a function to the last axes of the blocks of an array or dataset.
 - Add :func:`xoa.parallel.add_parallel_arguments` and :func:`xoa.parallel.get_control_from_args` to set the parallelism with ``--num-workers``, ``--num-kernels`` and ``--num-threads`` command line options.
 - Move :func:`xoa.grid.map_along_dim` to :func:`xoa.parallel.apply_ufunc_along_dim`: the old name is deprecated.
+- :func:`xoa.grid.pad`, :func:`xoa.grid.get_centers`, :func:`xoa.grid.get_edges`, :func:`xoa.grid.shift`, :func:`xoa.grid.diff` and :func:`xoa.grid.gradient` are lazy on dask arrays and run their kernels under the parallel control, instead of loading the data.
 - Add a diagram of the parallel paths, from the functions to the kernels, to the performance guide.
 
 Bug fixes
