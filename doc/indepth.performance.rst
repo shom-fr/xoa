@@ -134,7 +134,7 @@ Which functions work block by block
     * - :func:`xoa.tide.harmonic_analysis` and its variants
       - time
       - the input, plus a copy of it when time is not the last dimension, and the coefficients: the kernels work on slabs of 64 points
-    * - :func:`xoa.tide.harmonic_predict` and its variants
+    * - :func:`xoa.tide.harmonic_predict` and its variants, :meth:`xoa.tide.TidalPredictor.predict`
       - constituents
       - the output, which is much larger than the coefficients
 

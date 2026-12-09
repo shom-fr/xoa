@@ -257,3 +257,28 @@ def test_float32_is_kept(use_dask, tide_ssh, tide_uv):
         ssh.astype("d").compute(), greenwich=True
     )
     np.testing.assert_allclose(coef.amp.values, ref.amp.values, rtol=1e-5, atol=1e-5)
+
+
+@pytest.mark.parametrize("greenwich", [False, True])
+def test_tidal_predictor_reuse(greenwich, tide_ssh):
+    da, *_ = tide_ssh
+    coef = xtide.harmonic_analysis(da, names=TIDE_NAMES, greenwich=greenwich, uncertainty=False)
+    predictor = xtide.TidalPredictor(coef)
+    times = da.time.values
+    full = predictor.predict(times)
+    np.testing.assert_allclose(full, da, atol=1e-8)
+    for i in (0, 100, 500):  # one instant at a time, with the cached coefficients
+        np.testing.assert_allclose(
+            predictor.predict(times[i : i + 1]).isel(time=0), da[i], atol=1e-8
+        )
+    # float32 coefficients give a float32 prediction
+    coef32 = coef.astype("f4")
+    assert xtide.TidalPredictor(coef32).predict(times[:3]).dtype == np.float32
+
+
+def test_tidal_predictor_local_needs_t_ref(tide_ssh):
+    da, *_ = tide_ssh
+    coef = xtide.harmonic_analysis(da, names=TIDE_NAMES, uncertainty=False)
+    del coef.attrs["t_ref"]
+    with pytest.raises(XoaError, match="t_ref"):
+        xtide.TidalPredictor(coef)

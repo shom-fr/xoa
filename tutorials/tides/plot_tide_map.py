@@ -8,6 +8,7 @@ In this tutorial, we show how to:
 * analyse sea level and currents of shape ``(time, y, x)`` in a single call,
 * draw a co-tidal chart and the spectrum of the constituents,
 * predict the tide on the whole grid at one given moment,
+* predict quickly at successive moments, as for an animation,
 * describe the tidal currents with ellipses on maps,
 * classify the tide with the form number.
 
@@ -105,6 +106,27 @@ xplot.plot_field(
     snapshot.assign_attrs(long_name="Sea level", units="m"), cmap="auto", map_kw=MAP_KW
 )
 plt.title("Predicted tide on 2 April 06:00")
+plt.tight_layout()
+
+# %%
+# Successive moments
+# ------------------
+#
+# :func:`~xoa.tide.harmonic_predict` prepares the coefficients at each call.
+# To predict many moments with the same coefficients, like the frames of an animation
+# or the maps of a graphical application, a :class:`~xoa.tide.TidalPredictor` prepares
+# them once: each prediction is then a matrix product.
+#
+# **Look for:** the high water that travels into the gulf along a semi-diurnal cycle.
+
+predictor = xtide.TidalPredictor(coef)
+moments = np.datetime64("2024-04-02T06:00") + np.arange(0, 12, 3).astype("m8[h]")
+vmax = float(coef.amp.sum("constituent").max())
+fig, axs = plt.subplots(1, len(moments), figsize=(12, 3), sharey=True)
+for ax, moment in zip(axs, moments):
+    frame = predictor.predict([moment]).isel(time=0)
+    frame.plot(ax=ax, vmin=-vmax, vmax=vmax, cmap="RdBu_r", add_colorbar=False)
+    ax.set_title(str(moment)[11:16])
 plt.tight_layout()
 
 # %%

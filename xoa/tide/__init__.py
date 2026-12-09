@@ -49,6 +49,7 @@ from .ellipse import ellipse_outline, tidal_ellipses  # noqa: F401
 from .filter import HOURLY_TIDAL_FILTERS_WEIGHTS, demerliac, tidal_filter  # noqa: F401
 from .harmonic import (  # noqa: F401
     TidalHarmonic,
+    TidalPredictor,
     harmonic_analysis,
     harmonic_analysis_uv,
     harmonic_predict,

@@ -19,7 +19,6 @@ Tidal harmonic analysis and prediction of scalars and currents
 import numpy as np
 import xarray as xr
 
-from .. import dyn as xdyn
 from .. import exceptions
 from ..core import num as cnum
 from ..core import tide as tide_core
@@ -30,6 +29,7 @@ from .data import (
     equilibrium_argument,
     get_frequencies,
     get_time_dim,
+    nodal_corrections,
     nodal_modulation,
 )
 
@@ -379,6 +379,8 @@ def harmonic_analysis(
     See :meth:`TidalHarmonic.analyse` and :class:`TidalHarmonic` for the arguments.
     """
     if isinstance(da, xr.Dataset):
+        from .. import dyn as xdyn  # imported here since it is slow to import
+
         da = xdyn.get_sea_level(da, errors="raise")
     t_dim = get_time_dim(da, t_dim)
     return TidalHarmonic(da[t_dim].values, names, t_dim, nodal, rayleigh_min, nodal_step).analyse(
@@ -395,6 +397,8 @@ def harmonic_analysis_uv(da_u, da_v=None, names=None, t_dim=None, nodal=True, ra
     See :meth:`TidalHarmonic.analyse_uv` and :class:`TidalHarmonic` for the arguments.
     """
     if isinstance(da_u, xr.Dataset):
+        from .. import dyn as xdyn  # imported here since it is slow to import
+
         ds = da_u
         da_u = xdyn.get_u(ds, errors="raise")
         da_v = xdyn.get_v(ds, errors="raise")
@@ -404,12 +408,127 @@ def harmonic_analysis_uv(da_u, da_v=None, names=None, t_dim=None, nodal=True, ra
     )
 
 
+class TidalPredictor:
+    """Predict a scalar signal from harmonic coefficients, at any times
+
+    The prediction is written as::
+
+        h(t) = h0 + Σ [Wc(t)·A·cos(φ) + Ws(t)·A·sin(φ)]
+
+    where the time weights ``Wc`` and ``Ws`` only depend on the times and on the nodal
+    corrections, and ``A·cos(φ)`` and ``A·sin(φ)`` only on the coefficients.
+    The latter are computed once at initialisation, so that repeated predictions,
+    like maps at successive instants for a graphical application, only cost a matrix product.
+
+    With the Greenwich phase convention, ``φ`` is the phase lag ``g`` and::
+
+        h(t) = h0 + Σ f(t)·A·cos(V₀(t_ref) + ω(t−t_ref) + u(t) − g)
+
+    Parameters
+    ----------
+    coef: xarray.Dataset
+        Output of :func:`harmonic_analysis`, or any dataset with the ``amp``, ``phase`` and
+        ``h0`` variables and the ``constituent`` coordinate.
+        Its ``nodal`` attribute prevails over ``nodal``.
+        Coefficients with the local phase convention need the ``t_ref`` attribute.
+    t_dim: str, None
+        Name of the output time dimension: that of the times when it is a data array, else
+        ``"time"``.
+    nodal: bool
+    nodal_step: float, None
+        Time step in seconds at which the nodal corrections ``f`` and ``u`` are computed,
+        before a linear interpolation in time.
+        When None, they are those of the reference time ``t_ref``, which is valid over
+        a few weeks only.
+
+    Example
+    -------
+    .. code-block:: python
+
+        predictor = xtide.TidalPredictor(coef)  # A·cos(φ) and A·sin(φ) are computed here
+        for time in times:
+            h = predictor.predict([time])  # a matrix product only
+    """
+
+    def __init__(self, coef, t_dim=None, nodal=True, nodal_step=86400.0):
+        self.names = list(coef["constituent"].values)
+        self.omega = get_frequencies(self.names)
+        self.nodal = coef.attrs.get("nodal", nodal)
+        self.nodal_step = nodal_step
+        self.t_dim = t_dim
+        self.greenwich = coef.attrs.get("phase_convention", "local") == "greenwich"
+        self.t_ref = coef.attrs.get("t_ref")
+        if self.t_ref is not None:
+            self.t_ref = float(self.t_ref)
+        phase = coef["phase"]
+        if not self.greenwich:
+            if self.t_ref is None:
+                raise exceptions.XoaError("Coefficients with local phases need a t_ref attribute")
+            u_ref = self._nodal_ref_(self.t_ref)[1]
+            phase = phase - xr.DataArray(u_ref.astype(phase.dtype), dims="constituent")
+        amp = coef["amp"].drop_vars(
+            [c for c in coef["amp"].coords if "constituent" in coef[c].dims]
+        )
+        phase = phase.drop_vars([c for c in phase.coords if "constituent" in phase[c].dims])
+        #: ``A·cos(φ)`` and ``A·sin(φ)`` concatenated along the constituent dimension
+        self.coef_cos_sin = xr.concat([amp * np.cos(phase), amp * np.sin(phase)], "constituent")
+        self.h0 = coef["h0"]
+
+    def _nodal_ref_(self, t_ref):
+        if self.nodal:
+            return nodal_corrections(t_ref, self.names)
+        nf = len(self.names)
+        return np.ones(nf), np.zeros(nf)
+
+    def get_weights(self, t_out):
+        """Time weights ``[Wc, Ws]`` of shape ``(nt, 2*nf)``"""
+        t_sec = ctime.to_seconds(t_out)
+        nf, nt = len(self.names), len(t_sec)
+        t_ref = t_sec[0] if self.t_ref is None else self.t_ref
+        if self.nodal:
+            f_ref, u_ref, fr, du = nodal_modulation(self.names, t_sec, t_ref, self.nodal_step)
+            if fr is None:
+                f, u = np.repeat(f_ref[:, None], nt, 1), np.repeat(u_ref[:, None], nt, 1)
+            else:
+                f, u = f_ref[:, None] * fr, u_ref[:, None] + du
+        else:
+            f, u = np.ones((nf, nt)), np.zeros((nf, nt))
+        omt = self.omega[:, None] * (t_sec - t_ref)
+        if self.greenwich:
+            arg = equilibrium_argument(self.names, t_ref)[:, None] + omt + u
+            return np.hstack([(f * np.cos(arg)).T, (f * np.sin(arg)).T])
+        # local: f·A·sin(ω(t−t_ref) + u(t) − u(t_ref) + φ), where φ = phase − u(t_ref)
+        arg = omt + u - self._nodal_ref_(t_ref)[1][:, None]
+        return np.hstack([(f * np.sin(arg)).T, (f * np.cos(arg)).T])
+
+    def predict(self, t_out):
+        """Predict at the given times
+
+        Parameters
+        ----------
+        t_out: array-like of datetime64 or float seconds
+
+        Return
+        ------
+        xarray.DataArray
+            Array where time replaces the constituent dimension of the coefficients.
+        """
+        dtype = cnum.get_float_dtype(self.coef_cos_sin)
+        weights = self.get_weights(t_out).astype(dtype)
+
+        def kernel(cos_sin, h0):
+            return h0[0] + weights @ cos_sin
+
+        return _predict_(
+            kernel, self.coef_cos_sin, [self.h0], t_out, self.t_dim, "Tidal prediction", dtype
+        )
+
+
 def harmonic_predict(coef, t_out, t_dim=None, nodal=True, nodal_step=86400.0):
     """Predict a scalar signal from harmonic coefficients
 
-    With the Greenwich phase convention, the prediction is::
-
-        h(t) = h0 + Σ f(t)·A·cos(V₀(t_ref) + ω(t−t_ref) + u(t) − g)
+    It is a shortcut to :class:`TidalPredictor`, which should be used directly to make
+    several predictions with the same coefficients.
 
     Parameters
     ----------
@@ -421,46 +540,14 @@ def harmonic_predict(coef, t_out, t_dim=None, nodal=True, nodal_step=86400.0):
         the time dimension of the coefficients' source, i.e. ``"time"``.
     nodal: bool
     nodal_step: float, None
-        Time step in seconds at which the nodal corrections ``f`` and ``u`` are computed,
-        before a linear interpolation in time.
-        When None, they are those of the reference time ``t_ref``, which is valid over
-        a few weeks only.
+        See :class:`TidalPredictor`.
 
     Return
     ------
     xarray.DataArray
         Array where time replaces the constituent dimension of the coefficients.
     """
-    names = list(coef["constituent"].values)
-    nf = len(names)
-    t_sec = ctime.to_seconds(t_out)
-    t_ref = float(coef.attrs.get("t_ref", t_sec[0]))
-    fr = du = None
-    if coef.attrs.get("nodal", nodal):
-        f, u, fr, du = nodal_modulation(names, t_sec, t_ref, nodal_step)
-    else:
-        f, u = np.ones(nf), np.zeros(nf)
-    f, u = xr.DataArray(f, dims="constituent"), xr.DataArray(u, dims="constituent")
-    phase = coef["phase"]
-    if coef.attrs.get("phase_convention", "local") == "greenwich":
-        v0 = xr.DataArray(equilibrium_argument(names, t_ref), dims="constituent")
-        phase = v0 + u + np.pi / 2 - phase
-    else:
-        phase = phase - u
-    t_rel, omega = t_sec - t_ref, get_frequencies(names)
-
-    def kernel(amp, phase, h0):
-        return tide_core.predict_ssh(t_rel, omega, h0[0], amp, phase, fr, du)
-
-    return _predict_(
-        kernel,
-        coef["amp"] * f,
-        [phase, coef["h0"]],
-        t_out,
-        t_dim,
-        "Tidal prediction",
-        dtype=cnum.get_float_dtype(coef["amp"]),
-    )
+    return TidalPredictor(coef, t_dim, nodal, nodal_step).predict(t_out)
 
 
 def harmonic_predict_uv(coef, t_out, t_dim=None):
