@@ -20,6 +20,8 @@ out of time series and computes tidal diagnostics. The numba and numpy kernels a
       - Amplitudes and phases of sea level, and ellipses of currents
     * - :func:`xoa.tide.harmonic_predict`, :func:`~xoa.tide.harmonic_predict_uv`
       - Tide reconstructed from the coefficients
+    * - :class:`xoa.tide.TidalPredictor`
+      - Repeated predictions with the same coefficients, like maps at successive moments
     * - :func:`xoa.tide.tidal_ellipses`, :func:`~xoa.tide.ellipse_outline`
       - Descriptors and outlines of current ellipses
     * - :func:`xoa.tide.high_waters`, :func:`~xoa.tide.skew_surge`, :func:`~xoa.tide.tidal_range`
@@ -166,6 +168,10 @@ by blocks, the prediction of a long period never being fully in memory.
   and linearly interpolated, both in the analysis of scalars and in the prediction.
   With ``nodal_step=None``, those of ``t_ref`` are used for the whole period, which is only
   valid over a few weeks.
+- **Repeated predictions**: :func:`~xoa.tide.harmonic_predict` prepares the coefficients at
+  each call. To predict several times with the same coefficients, like maps at successive
+  instants in a graphical application, create a :class:`~xoa.tide.TidalPredictor` once and
+  call its :meth:`~xoa.tide.TidalPredictor.predict` method: each call is then a matrix product.
 - **Uncertainties** assume white residuals. They are too small when the residual is a
   surge: :meth:`~xoa.tide.TidalHarmonic.ensemble` accepts an ``inflate`` factor, 3 to 5 being typical.
 - **Currents** are analysed as rotating ellipses: the semi-minor axis is negative for a
