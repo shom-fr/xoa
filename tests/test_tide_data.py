@@ -218,3 +218,17 @@ def test_nodal_modulation():
     np.testing.assert_allclose(fr[:, 0], 1, atol=1e-12)
     np.testing.assert_allclose(du[:, 0], 0, atol=1e-12)
     assert xtide.nodal_modulation(["M2"], t, t_ref, None)[2:] == (None, None)
+
+
+def test_lazy_imports():
+    """xoa does not import xoa.tide, which does not load the constituents nor slow modules"""
+    import subprocess
+    import sys
+
+    code = (
+        "import sys, xoa; assert 'xoa.tide' not in sys.modules\n"
+        "import xoa.tide, xoa.tide.data as d\n"
+        "assert d._CONSTITUENTS_CACHE['current'] is None\n"
+        "assert not {'xoa.dyn', 'xoa.filter'} & set(sys.modules), sys.modules.keys()\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)

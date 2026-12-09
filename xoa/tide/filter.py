@@ -20,7 +20,6 @@ import numpy as np
 
 from .. import coords as xcoords
 from .. import exceptions
-from .. import filter as xfilter
 
 # %% tidal filters
 
@@ -294,4 +293,6 @@ def tidal_filter(da, filter_name, na_thres=0, dt_tol=0.01):
             )
 
     # Apply
+    from .. import filter as xfilter  # imported here since it is slow to import
+
     return xfilter.convolve(da, {tdim: weights}, normalize=True, na_thres=na_thres)

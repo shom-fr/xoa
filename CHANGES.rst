@@ -8,6 +8,7 @@ New features
 ------------
 - The nodal corrections of :mod:`xoa.tide` analyses and predictions follow the time, updated every ``nodal_step`` (one day by default).
 - Add :class:`xoa.tide.TidalPredictor`, which caches the coefficients for fast repeated predictions, like maps at successive instants.
+- Importing :mod:`xoa.tide` is about three times faster: :mod:`xoa.dyn` and :mod:`xoa.filter` are imported only when needed.
 - Compound constituents accept negative multipliers.
 - Add 13 constituents to the default database, like MSf, MU2, NU2, L2 and 2SM2.
 - Add :class:`xoa.core.parallel.ParallelControl` and the ``parallel`` options to set the dask workers, the simultaneous kernels and their numba and BLAS threads: the blocks of :func:`xoa.parallel.apply_ufunc_along_dim` run under it. Two workers are used by default, and the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and ``XOA_NUM_THREADS`` environment variables set the options.

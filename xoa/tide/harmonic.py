@@ -19,7 +19,6 @@ Tidal harmonic analysis and prediction of scalars and currents
 import numpy as np
 import xarray as xr
 
-from .. import dyn as xdyn
 from .. import exceptions
 from ..core import num as cnum
 from ..core import tide as tide_core
@@ -380,6 +379,8 @@ def harmonic_analysis(
     See :meth:`TidalHarmonic.analyse` and :class:`TidalHarmonic` for the arguments.
     """
     if isinstance(da, xr.Dataset):
+        from .. import dyn as xdyn  # imported here since it is slow to import
+
         da = xdyn.get_sea_level(da, errors="raise")
     t_dim = get_time_dim(da, t_dim)
     return TidalHarmonic(da[t_dim].values, names, t_dim, nodal, rayleigh_min, nodal_step).analyse(
@@ -396,6 +397,8 @@ def harmonic_analysis_uv(da_u, da_v=None, names=None, t_dim=None, nodal=True, ra
     See :meth:`TidalHarmonic.analyse_uv` and :class:`TidalHarmonic` for the arguments.
     """
     if isinstance(da_u, xr.Dataset):
+        from .. import dyn as xdyn  # imported here since it is slow to import
+
         ds = da_u
         da_u = xdyn.get_u(ds, errors="raise")
         da_v = xdyn.get_v(ds, errors="raise")
