@@ -130,6 +130,67 @@ def test_fes_constituents():
     assert "MKS2" not in xtide.auto_constituents(400)
 
 
+@pytest.mark.parametrize(
+    "label, name",
+    [
+        ("M2", "M2"),
+        ("m2", "M2"),
+        ("Lambda2", "LAMBDA2"),
+        ("la2", "LAMBDA2"),
+        (" LDA2 ", "LAMBDA2"),
+        ("Msqm", "MSQM"),
+        (255555, "M2"),
+        (np.int32(255555), "M2"),
+        (255555.0, "M2"),
+        ("255.555", "M2"),
+        ("255555", "M2"),
+        (56554, "Sa"),
+        ("056.554", "Sa"),
+        (227655, "EPS2"),  # not the compound MNS2 of the same Doodson number
+        (np.str_("k1"), "K1"),
+        (b"o1", "O1"),
+    ],
+)
+def test_get_constituent_name(label, name):
+    assert xtide.get_constituent_name(label) == name
+
+
+def test_get_constituent_name_unknown():
+    for label in ["XX9", 55555, "255.55", 1.5, None]:
+        with pytest.raises(xtide.data.exceptions.XoaError):
+            xtide.get_constituent_name(label)
+        assert xtide.get_constituent_name(label, errors="ignore") is None
+    with pytest.warns(UserWarning):
+        assert xtide.get_constituent_name("XX9", errors="warn") is None
+
+
+def test_get_constituent_name_user_aliases():
+    with xtide.set_constituents(
+        {"X1": {"doodson": "145.555", "species": 1, "aliases": "XA1, xb1"}}
+    ):
+        assert xtide.get_constituents()["X1"]["aliases"] == ["XA1", "xb1"]
+        assert xtide.get_constituent_name("xa1") == "X1"
+        assert xtide.get_constituent_name("XB1") == "X1"
+        assert xtide.get_constituent_name(145555) == "O1"  # the first one of the database
+    assert xtide.get_constituents()["M2"]["aliases"] == []
+
+
+def test_rename_constituents():
+    ds = xr.Dataset(
+        {"amp": ("constituent", [1.0, 2.0, 3.0, 4.0])},
+        coords={"constituent": ("constituent", [255555, 273555, 55555, 263655], {"a": 1})},
+    )
+    out = xtide.rename_constituents(ds, errors="ignore")
+    assert list(out.constituent.values) == ["M2", "S2", "LAMBDA2"]
+    np.testing.assert_allclose(out.amp, [1.0, 2.0, 4.0])
+    with pytest.warns(UserWarning):
+        xtide.rename_constituents(ds)
+    with pytest.raises(xtide.data.exceptions.XoaError):
+        xtide.rename_constituents(ds, errors="raise")
+    da = xr.DataArray([1, 2], dims="wave", coords={"wave": ["la2", "MSqm"]})
+    assert list(xtide.rename_constituents(da, dim="wave").wave.values) == ["LAMBDA2", "MSQM"]
+
+
 def test_set_constituents_override(tmp_path):
     path = tmp_path / "tide.cfg"
     path.write_text("[M2]\ndoodson = 255.555\nspecies = 2\n")

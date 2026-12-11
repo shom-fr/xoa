@@ -12,6 +12,7 @@ New features
 - Compound constituents accept negative multipliers.
 - Add the tidal constituents of the FES atlases that were missing: EPS2, R2, M3, MTM and MSQM, and the compound MKS2 (M2 + K2 − S2), N4, S4 and M8, with the nodal corrections of Schureman (1958). Predictions from the FES2022 constituents agree with those of pyfes without inference within 0.5 cm rms. The analyses of long records now include EPS2, R2, M3, MTM and MSQM.
 - :class:`xoa.tide.set_constituents` completes the current constituents with ``update=True``, instead of the default ones.
+- Add :func:`xoa.tide.get_constituent_name`, which finds the name of a constituent from a name or an alias, whatever its case, or from a Doodson number, like ``la2`` or ``263655`` for LAMBDA2, and :func:`xoa.tide.rename_constituents`, which renames the constituent coordinate of the coefficients read from an atlas. The constituents accept an ``aliases`` key, set for LAMBDA2 (LA2, LAM2, LDA2), MU2 (MIU2), NU2 (NIU2) and EPS2 (EPSILON2).
 - Add 13 constituents to the default database, like MSf, MU2, NU2, L2 and 2SM2.
 - Add :class:`xoa.core.parallel.ParallelControl` and the ``parallel`` options to set the dask workers, the simultaneous kernels and their numba and BLAS threads: the blocks of :func:`xoa.parallel.apply_ufunc_along_dim` run under it. Two workers are used by default, and the ``XOA_NUM_WORKERS``, ``XOA_NUM_KERNELS`` and ``XOA_NUM_THREADS`` environment variables set the options.
 - The tidal analyses of :mod:`xoa.tide`, of sea level and currents, process the points by slabs of 64.

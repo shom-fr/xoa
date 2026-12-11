@@ -19,7 +19,7 @@ def genrst(app):
         periods = 2 * np.pi / xoa.tide.get_frequencies(names) / 3600
     rst = ".. list-table::\n    :header-rows: 1\n\n"
     rst += "    * - Name\n      - Species\n      - Doodson number\n"
-    rst += "      - Period (h)\n      - Satellites\n      - Compound of\n"
+    rst += "      - Period (h)\n      - Satellites\n      - Compound of\n      - Aliases\n"
     for name, period in zip(names, periods):
         const = db[name]
         compound = ""
@@ -30,6 +30,7 @@ def genrst(app):
         rst += f"    * - ``{name}``\n      - {const['species']}\n"
         rst += f"      - ``{const['doodson']}``\n      - {period:.3f}\n"
         rst += f"      - {len(const['satellites'])}\n      - {compound}\n"
+        rst += f"      - {', '.join(const['aliases'])}\n"
     with open(os.path.join(gendir, "constituents.txt"), "w") as f:
         f.write(rst)
 

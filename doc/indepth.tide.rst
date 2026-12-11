@@ -105,6 +105,20 @@ For all your sessions, put a :file:`tide.cfg` file in the directory of the xoa u
 file, like :file:`~/.config/xoa/tide.cfg`, whose path is returned by
 :func:`xoa.tide.data.get_user_cfg_file`: it completes the default constituents.
 
+Atlases do not always name the constituents like xoa: ``la2`` or ``Lambda2`` for LAMBDA2,
+or Doodson numbers like ``255555`` for M2.
+:func:`~xoa.tide.get_constituent_name` finds the name of xoa from a name or an alias,
+whatever its case, or from a Doodson number, and :func:`~xoa.tide.rename_constituents`
+renames the constituent coordinate of a data array or a dataset, dropping the unknown
+constituents::
+
+    xtide.get_constituent_name("la2")  # 'LAMBDA2'
+    xtide.get_constituent_name(255555)  # 'M2'
+    coef = xtide.rename_constituents(ds, dim="constituent", errors="ignore")
+
+The aliases are given by the ``aliases`` key of the constituents
+(see :ref:`appendix.tide.user`).
+
 The :ref:`appendix.tide` appendix lists the default constituents and their file, and
 describes all the keys.
 The Doodson number sets the frequency, which is the way to check what you wrote:
