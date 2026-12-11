@@ -83,7 +83,8 @@ shallow-water constituent 2MK6 that is made of twice M2 and once K2::
     multiplier = 1
 
 and make it the current database with :class:`~xoa.tide.set_constituents`.
-It completes the default constituents, or replaces them with ``replace=True``.
+It completes the default constituents, or replaces them with ``replace=True``,
+and completes the current ones, like those of a previous call, with ``update=True``.
 Used as a context manager, it restores the previous database when it exits::
 
     import xoa.tide as xtide
@@ -93,6 +94,8 @@ Used as a context manager, it restores the previous database when it exits::
 
     with xtide.set_constituents("tide.cfg", replace=True):
         coef = xtide.harmonic_analysis(ssh, names=["MSm", "2MK6"])
+
+    xtide.set_constituents("other.cfg", update=True)  # tide.cfg and other.cfg
 
 The constituents are then available by name, like the default ones.
 :func:`~xoa.tide.reset_constituents` goes back to the defaults,

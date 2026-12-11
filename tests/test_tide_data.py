@@ -87,6 +87,49 @@ def test_set_constituents_context(cfg_file):
         assert "MSm" in xtide.get_constituent_names()
 
 
+def test_set_constituents_update(cfg_file):
+    xtide.set_constituents(cfg_file)
+    xtide.set_constituents({"X1": {"doodson": "145.555", "species": 1}}, update=True)
+    assert {"MSm", "2MK6", "X1", "M2"} <= set(xtide.get_constituent_names())
+    with xtide.set_constituents({"X2": {"doodson": "145.555", "species": 1}}, update=True):
+        assert {"MSm", "X1", "X2"} <= set(xtide.get_constituent_names())
+    assert "X2" not in xtide.get_constituent_names()
+    with pytest.raises(xtide.data.exceptions.XoaError):
+        xtide.set_constituents(cfg_file, replace=True, update=True)
+
+
+def test_fes_constituents():
+    """The constituents of FES that were missing, with the conventions of Schureman (1958)"""
+    db = xtide.get_constituents()
+    names = ["EPS2", "R2", "M3", "MTM", "MSQM", "MKS2", "N4", "S4", "M8"]
+    assert set(names) <= set(db)
+    assert db["MKS2"]["compound_of"] == [("M2", 1), ("K2", 1), ("S2", -1)]
+    # frequencies of the compounds, and EPS2 has that of MNS2
+    om = dict(
+        zip(
+            names + ["M2", "N2", "S2", "K2", "MNS2"],
+            xtide.get_frequencies(names + ["M2", "N2", "S2", "K2", "MNS2"]),
+        )
+    )
+    np.testing.assert_allclose(om["MKS2"], om["M2"] + om["K2"] - om["S2"])
+    np.testing.assert_allclose(
+        [om["N4"], om["S4"], om["M8"]], [2 * om["N2"], 2 * om["S2"], 4 * om["M2"]]
+    )
+    np.testing.assert_allclose(om["EPS2"], om["MNS2"])
+    np.testing.assert_allclose(om["M3"], 1.5 * om["M2"])
+    # nodal factors: M3 like M2 ** 1.5, EPS2 like M2, MTM and MSQM like Mf
+    f, _ = xtide.nodal_corrections(
+        float(np.datetime64("2026-12-11", "s").astype(float)),
+        ["M2", "M3", "EPS2", "Mf", "MTM", "MSQM"],
+    )
+    np.testing.assert_allclose(f[1], f[0] ** 1.5, rtol=2e-3)
+    np.testing.assert_allclose(f[2], f[0])
+    np.testing.assert_allclose(f[4:], f[3])
+    # the new astronomical constituents are selected for the analyses, not the compound ones
+    assert "EPS2" in xtide.auto_constituents(400)
+    assert "MKS2" not in xtide.auto_constituents(400)
+
+
 def test_set_constituents_override(tmp_path):
     path = tmp_path / "tide.cfg"
     path.write_text("[M2]\ndoodson = 255.555\nspecies = 2\n")

@@ -27,7 +27,7 @@ import numpy as np
 from configobj import ConfigObj, Section
 from validate import VdtValueError
 
-from .. import cfgm
+from .. import cfgm, exceptions
 from .. import coords as xcoords
 from ..core import tide as tide_core
 
@@ -201,6 +201,9 @@ class set_constituents:
     replace: bool
         Use the sources alone, instead of completing the default constituents
         and those of the user file.
+    update: bool
+        Complete the current constituents, like those of a previous call,
+        instead of the default ones.
 
     Example
     -------
@@ -209,6 +212,7 @@ class set_constituents:
         xtide.set_constituents("tide.cfg")  # until the next call
         with xtide.set_constituents("tide.cfg", replace=True) as db:
             ...  # only the constituents of the file
+        xtide.set_constituents("other.cfg", update=True)  # completes tide.cfg
 
     See also
     --------
@@ -216,9 +220,16 @@ class set_constituents:
     reset_constituents
     """
 
-    def __init__(self, *sources, replace=False):
+    def __init__(self, *sources, replace=False, update=False):
+        if replace and update:
+            raise exceptions.XoaError("replace and update cannot be both true")
         # The new database is built first, so that an error leaves the current one unchanged
-        base = [] if replace else [get_default_constituents()]
+        if replace:
+            base = []
+        elif update:
+            base = [get_constituents()]
+        else:
+            base = [get_default_constituents()]
         self.db = ConstituentDB(*base, *sources)
         self.old_db = _CONSTITUENTS_CACHE["current"]
         _CONSTITUENTS_CACHE["current"] = self.db
