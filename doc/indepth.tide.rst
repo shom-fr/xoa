@@ -21,7 +21,8 @@ out of time series and computes tidal diagnostics. The numba and numpy kernels a
     * - :func:`xoa.tide.harmonic_predict`, :func:`~xoa.tide.harmonic_predict_uv`
       - Tide reconstructed from the coefficients
     * - :class:`xoa.tide.TidalPredictor`
-      - Repeated predictions with the same coefficients, like maps at successive moments
+      - Repeated predictions with the same coefficients, like maps at successive moments,
+        or predictions from a tidal atlas like FES2022 (see :ref:`indepth.tide.fes`)
     * - :func:`xoa.tide.tidal_ellipses`, :func:`~xoa.tide.ellipse_outline`
       - Descriptors and outlines of current ellipses
     * - :func:`xoa.tide.high_waters`, :func:`~xoa.tide.skew_surge`, :func:`~xoa.tide.tidal_range`
@@ -193,6 +194,86 @@ by blocks, the prediction of a long period never being fully in memory.
   surge: :meth:`~xoa.tide.TidalHarmonic.ensemble` accepts an ``inflate`` factor, 3 to 5 being typical.
 - **Currents** are analysed as rotating ellipses: the semi-minor axis is negative for a
   clockwise rotation, the inclination is relative to east and angles are in radians.
+
+.. _indepth.tide.fes:
+
+Prediction from a tidal atlas: FES2022
+======================================
+
+A tidal atlas gives the amplitudes and the Greenwich phase lags of the constituents on a grid,
+from which the tide is predicted anywhere at any time. The
+`FES2022 <https://www.aviso.altimetry.fr/en/data/products/auxiliary-products/global-tide-fes.html>`_
+atlas of the sea level is made of one file per constituent, like :file:`m2_fes2022.nc`
+in its :file:`ocean_tide` directory, with the ``amplitude`` in centimeters and the ``phase``
+in degrees, on a global grid of 1/30° whose longitudes go from 0 to 360°.
+
+The coefficients of a region are read and gathered in the dataset that the predictions expect:
+``amp`` in meters, ``phase`` in radians, ``h0`` and the ``constituent`` coordinate
+with the names of xoa, found with :func:`~xoa.tide.get_constituent_name`::
+
+    from pathlib import Path
+
+    import numpy as np
+    import xarray as xr
+
+    import xoa.tide as xtide
+    from xoa import geo as xgeo
+
+    fesdir = Path("fes2022b/ocean_tide")
+    region = dict(lon=slice(354.5, 356.0), lat=slice(47.5, 49.0))  # longitudes from 0 to 360
+
+    amps, phases, names = [], [], []
+    for path in sorted(fesdir.glob("*_fes2022.nc")):
+        name = xtide.get_constituent_name(path.name.split("_")[0], errors="ignore")
+        if name is None or name in names:  # unknown to xoa, or a link like la2 to lambda2
+            continue
+        with xr.open_dataset(path) as ds:
+            sub = ds[["amplitude", "phase"]].sel(**region).load()
+        amps.append(sub.amplitude * 0.01)  # cm to m
+        phases.append(np.deg2rad(sub.phase))
+        names.append(name)
+
+    coef = xr.Dataset(
+        {"amp": xr.concat(amps, "constituent"), "phase": xr.concat(phases, "constituent")},
+        attrs={"phase_convention": "greenwich", "nodal": True},
+    )
+    coef = coef.assign_coords(constituent=names, lon=(coef.lon + 180) % 360 - 180)
+    coef["h0"] = xr.zeros_like(coef.amp.isel(constituent=0))
+
+The sea level at a point is predicted at the nearest point of the atlas that is not on land,
+found with :func:`xoa.geo.get_geosel`, here every 10 minutes over a day, with its high waters::
+
+    sel = xgeo.get_geosel(coef.amp.isel(constituent=0), nearest=(-4.55, 48.35), valid="auto")
+    point = coef.isel(sel.isel)
+    times = np.arange(
+        np.datetime64("2026-12-11T00:00"), np.datetime64("2026-12-12T00:01"), np.timedelta64(10, "m")
+    )
+    h = xtide.TidalPredictor(point).predict(times)
+    hw = xtide.high_waters(h, min_separation=9 * 6)  # 9 hours of 10 minutes
+    h.time[hw]  # times of the high waters
+
+The maps of the region at successive instants are predicted with a single
+:class:`~xoa.tide.TidalPredictor`, each call being a matrix product::
+
+    predictor = xtide.TidalPredictor(coef)
+    hmap = predictor.predict(np.array(["2026-12-11T12:00"], dtype="M8[ns]"))  # (time, lat, lon)
+
+.. rubric:: Pitfalls
+
+- **Region**: read only the region you need, once, since the files are large and
+  compressed. A region that crosses the Greenwich meridian needs two slices of longitudes.
+- **Reference level**: the predicted sea level is the tide around the mean sea level,
+  not above the chart datum. The :file:`ocean_tide` directory gives the tide relative to the
+  sea floor, as seen by a tide gauge; add the :file:`load_tide` to get the geocentric tide
+  of the altimetry.
+- **Constituents**: all those of FES2022 are known to xoa, except the radiational S1,
+  of a few millimeters, which is ignored. The predictions agree with those of pyfes without
+  inference within 0.5 cm rms, and within about 1.5 cm rms with its default settings, which
+  infer the minor constituents and add the equilibrium long-period tide.
+- **Sa**: FES uses the argument ``h`` for Sa, while the Doodson number of xoa
+  (``056.554``) also has ``-p1``. The difference is a constant phase of about 283°
+  on a constituent of a few centimeters at most. To follow FES, change it with
+  ``xtide.set_constituents({"Sa": {"doodson": "056.555", "species": 0}})``.
 
 .. _indepth.tide.diags:
 
