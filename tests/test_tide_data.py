@@ -87,6 +87,110 @@ def test_set_constituents_context(cfg_file):
         assert "MSm" in xtide.get_constituent_names()
 
 
+def test_set_constituents_update(cfg_file):
+    xtide.set_constituents(cfg_file)
+    xtide.set_constituents({"X1": {"doodson": "145.555", "species": 1}}, update=True)
+    assert {"MSm", "2MK6", "X1", "M2"} <= set(xtide.get_constituent_names())
+    with xtide.set_constituents({"X2": {"doodson": "145.555", "species": 1}}, update=True):
+        assert {"MSm", "X1", "X2"} <= set(xtide.get_constituent_names())
+    assert "X2" not in xtide.get_constituent_names()
+    with pytest.raises(xtide.data.exceptions.XoaError):
+        xtide.set_constituents(cfg_file, replace=True, update=True)
+
+
+def test_fes_constituents():
+    """The constituents of FES that were missing, with the conventions of Schureman (1958)"""
+    db = xtide.get_constituents()
+    names = ["EPS2", "R2", "M3", "MTM", "MSQM", "MKS2", "N4", "S4", "M8"]
+    assert set(names) <= set(db)
+    assert db["MKS2"]["compound_of"] == [("M2", 1), ("K2", 1), ("S2", -1)]
+    # frequencies of the compounds, and EPS2 has that of MNS2
+    om = dict(
+        zip(
+            names + ["M2", "N2", "S2", "K2", "MNS2"],
+            xtide.get_frequencies(names + ["M2", "N2", "S2", "K2", "MNS2"]),
+        )
+    )
+    np.testing.assert_allclose(om["MKS2"], om["M2"] + om["K2"] - om["S2"])
+    np.testing.assert_allclose(
+        [om["N4"], om["S4"], om["M8"]], [2 * om["N2"], 2 * om["S2"], 4 * om["M2"]]
+    )
+    np.testing.assert_allclose(om["EPS2"], om["MNS2"])
+    np.testing.assert_allclose(om["M3"], 1.5 * om["M2"])
+    # nodal factors: M3 like M2 ** 1.5, EPS2 like M2, MTM and MSQM like Mf
+    f, _ = xtide.nodal_corrections(
+        float(np.datetime64("2026-12-11", "s").astype(float)),
+        ["M2", "M3", "EPS2", "Mf", "MTM", "MSQM"],
+    )
+    np.testing.assert_allclose(f[1], f[0] ** 1.5, rtol=2e-3)
+    np.testing.assert_allclose(f[2], f[0])
+    np.testing.assert_allclose(f[4:], f[3])
+    # the new astronomical constituents are selected for the analyses, not the compound ones
+    assert "EPS2" in xtide.auto_constituents(400)
+    assert "MKS2" not in xtide.auto_constituents(400)
+
+
+@pytest.mark.parametrize(
+    "label, name",
+    [
+        ("M2", "M2"),
+        ("m2", "M2"),
+        ("Lambda2", "LAMBDA2"),
+        ("la2", "LAMBDA2"),
+        (" LDA2 ", "LAMBDA2"),
+        ("Msqm", "MSQM"),
+        (255555, "M2"),
+        (np.int32(255555), "M2"),
+        (255555.0, "M2"),
+        ("255.555", "M2"),
+        ("255555", "M2"),
+        (56554, "Sa"),
+        ("056.554", "Sa"),
+        (227655, "EPS2"),  # not the compound MNS2 of the same Doodson number
+        (np.str_("k1"), "K1"),
+        (b"o1", "O1"),
+    ],
+)
+def test_get_constituent_name(label, name):
+    assert xtide.get_constituent_name(label) == name
+
+
+def test_get_constituent_name_unknown():
+    for label in ["XX9", 55555, "255.55", 1.5, None]:
+        with pytest.raises(xtide.data.exceptions.XoaError):
+            xtide.get_constituent_name(label)
+        assert xtide.get_constituent_name(label, errors="ignore") is None
+    with pytest.warns(UserWarning):
+        assert xtide.get_constituent_name("XX9", errors="warn") is None
+
+
+def test_get_constituent_name_user_aliases():
+    with xtide.set_constituents(
+        {"X1": {"doodson": "145.555", "species": 1, "aliases": "XA1, xb1"}}
+    ):
+        assert xtide.get_constituents()["X1"]["aliases"] == ["XA1", "xb1"]
+        assert xtide.get_constituent_name("xa1") == "X1"
+        assert xtide.get_constituent_name("XB1") == "X1"
+        assert xtide.get_constituent_name(145555) == "O1"  # the first one of the database
+    assert xtide.get_constituents()["M2"]["aliases"] == []
+
+
+def test_rename_constituents():
+    ds = xr.Dataset(
+        {"amp": ("constituent", [1.0, 2.0, 3.0, 4.0])},
+        coords={"constituent": ("constituent", [255555, 273555, 55555, 263655], {"a": 1})},
+    )
+    out = xtide.rename_constituents(ds, errors="ignore")
+    assert list(out.constituent.values) == ["M2", "S2", "LAMBDA2"]
+    np.testing.assert_allclose(out.amp, [1.0, 2.0, 4.0])
+    with pytest.warns(UserWarning):
+        xtide.rename_constituents(ds)
+    with pytest.raises(xtide.data.exceptions.XoaError):
+        xtide.rename_constituents(ds, errors="raise")
+    da = xr.DataArray([1, 2], dims="wave", coords={"wave": ["la2", "MSqm"]})
+    assert list(xtide.rename_constituents(da, dim="wave").wave.values) == ["LAMBDA2", "MSQM"]
+
+
 def test_set_constituents_override(tmp_path):
     path = tmp_path / "tide.cfg"
     path.write_text("[M2]\ndoodson = 255.555\nspecies = 2\n")

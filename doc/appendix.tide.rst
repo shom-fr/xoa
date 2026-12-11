@@ -74,6 +74,10 @@ The keys of a section are:
         like ``0.0373 1 0 0 180 ; 0.0005 2 0 0 0``, such that
         :math:`f e^{iu} = 1 + \sum r e^{i(dN\,N + dp\,p + dp1\,p_1 + \phi_0)}`,
         where :math:`N` is the longitude of the lunar node. See :func:`xoa.tide.data.is_satellites`.
+    * - ``aliases``
+      - comma-separated strings, empty by default
+      - Other names of the constituent, like ``LA2, LAM2`` for LAMBDA2, that
+        :func:`xoa.tide.get_constituent_name` recognizes, whatever their case
     * - ``[[compound_of]]``
       - subsection
       - Only for compound constituents: one ``[[[name]]]`` subsection per source constituent,

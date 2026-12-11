@@ -27,7 +27,7 @@ import numpy as np
 from configobj import ConfigObj, Section
 from validate import VdtValueError
 
-from .. import cfgm
+from .. import cfgm, exceptions, misc
 from .. import coords as xcoords
 from ..core import tide as tide_core
 
@@ -99,8 +99,8 @@ def get_user_cfg_file():
 class ConstituentDB(dict):
     """The tidal constituents, as a dict indexed by names
 
-    Each item is a dict with the ``doodson``, ``species``, ``phase``, ``satellites``
-    and ``compound_of`` keys, as specified in the :ref:`appendix.tide` appendix.
+    Each item is a dict with the ``doodson``, ``species``, ``phase``, ``satellites``,
+    ``aliases`` and ``compound_of`` keys, as specified in the :ref:`appendix.tide` appendix.
 
     Parameters
     ----------
@@ -138,6 +138,10 @@ class ConstituentDB(dict):
                     "species": sec["species"],
                     "phase": sec["phase"],
                     "satellites": sec["satellites"],
+                    # a string of a dict source is not split by configobj
+                    "aliases": [
+                        a.strip() for v in sec["aliases"] for a in str(v).split(",") if a.strip()
+                    ],
                     "compound_of": compound_of or None,
                 }
 
@@ -189,6 +193,119 @@ def get_constituent_names():
     return get_constituents().names
 
 
+def _doodson_key_(value):
+    """Digits of a Doodson number given as ``"255.555"``, ``"255555"``, ``255555``
+    or ``255555.0``, or None when it is not a Doodson number"""
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    if isinstance(value, (float, np.floating)) and float(value).is_integer():
+        value = int(value)
+    if isinstance(value, (int, np.integer)):
+        digits = f"{int(value):06d}"
+    elif isinstance(value, str):
+        head, dot, tail = value.strip().partition(".")
+        if dot and len(tail) != 3:
+            return None
+        digits = (head + tail).zfill(6)
+    else:
+        return None
+    if len(digits) != 6 or not digits.isdigit():
+        return None
+    return tuple(int(c) for c in digits)
+
+
+@misc.ERRORS.format_function_docstring
+def get_constituent_name(label, errors="raise"):
+    """Get the name of a current constituent from a name, an alias or a Doodson number
+
+    It helps to read the constituents of atlases that name them differently,
+    like ``la2`` or ``Lambda2`` for ``LAMBDA2``, or with their Doodson numbers.
+
+    Parameters
+    ----------
+    label: str, int
+        Name or alias, whatever its case, like ``"m2"`` or ``"LA2"``,
+        or Doodson number, like ``"255.555"``, ``"255555"`` or ``255555``.
+        When several constituents have the same Doodson number, like ``EPS2`` and the
+        compound ``MNS2``, the first one that is not a compound is taken.
+    {errors}
+
+    Return
+    ------
+    str, None
+        Name of the constituent, or None when it is unknown and `errors` is not ``"raise"``
+
+    Raises
+    ------
+    xoa.exceptions.XoaError
+        When the constituent is unknown and `errors` is ``"raise"``
+
+    Example
+    -------
+    .. code-block:: python
+
+        >>> xtide.get_constituent_name("la2")
+        'LAMBDA2'
+        >>> xtide.get_constituent_name(255555)
+        'M2'
+    """
+    errors = misc.ERRORS[errors]
+    db = get_constituents()
+    if isinstance(label, (bytes, np.bytes_)):
+        label = label.decode()
+    if isinstance(label, np.str_):
+        label = str(label)
+    if isinstance(label, str) and label in db:
+        return label
+    key = _doodson_key_(label)
+    if key is not None:
+        found = [n for n, c in db.items() if _doodson_key_(c["doodson"]) == key]
+        found.sort(key=lambda n: db[n]["compound_of"] is not None)  # stable
+        if found:
+            return found[0]
+    elif isinstance(label, str):
+        upper = label.strip().upper()
+        for name, const in db.items():
+            if name.upper() == upper:
+                return name
+        for name, const in db.items():
+            if upper in (alias.upper() for alias in const["aliases"]):
+                return name
+    msg = f"Unknown tidal constituent: {label!r}"
+    if errors == "raise":
+        raise exceptions.XoaError(msg)
+    if errors == "warn":
+        exceptions.xoa_warn(msg)
+    return None
+
+
+@misc.ERRORS.format_function_docstring
+def rename_constituents(obj, dim="constituent", errors="warn"):
+    """Rename the constituents of a data array or dataset to the names of xoa
+
+    The labels of the `dim` coordinate, like ``la2`` or Doodson numbers like ``255555``,
+    are converted with :func:`get_constituent_name`.
+
+    Parameters
+    ----------
+    obj: xarray.DataArray, xarray.Dataset
+    dim: str
+        Constituent dimension, whose coordinate holds the labels
+    {errors}
+        The unknown constituents are dropped when the errors are not raised.
+
+    Return
+    ------
+    xarray.DataArray, xarray.Dataset
+        With the names of xoa as `dim` coordinate, and only the known constituents
+    """
+    names = [get_constituent_name(label, errors=errors) for label in obj[dim].values]
+    keep = [i for i, name in enumerate(names) if name is not None]
+    obj = obj.isel({dim: keep})
+    obj = obj.drop_vars([c for c in obj.coords if dim in obj[c].dims])
+    return obj.assign_coords({dim: [names[i] for i in keep]})
+
+
 class set_constituents:
     """Set the current constituents, globally or within a context
 
@@ -201,6 +318,9 @@ class set_constituents:
     replace: bool
         Use the sources alone, instead of completing the default constituents
         and those of the user file.
+    update: bool
+        Complete the current constituents, like those of a previous call,
+        instead of the default ones.
 
     Example
     -------
@@ -209,6 +329,7 @@ class set_constituents:
         xtide.set_constituents("tide.cfg")  # until the next call
         with xtide.set_constituents("tide.cfg", replace=True) as db:
             ...  # only the constituents of the file
+        xtide.set_constituents("other.cfg", update=True)  # completes tide.cfg
 
     See also
     --------
@@ -216,9 +337,16 @@ class set_constituents:
     reset_constituents
     """
 
-    def __init__(self, *sources, replace=False):
+    def __init__(self, *sources, replace=False, update=False):
+        if replace and update:
+            raise exceptions.XoaError("replace and update cannot be both true")
         # The new database is built first, so that an error leaves the current one unchanged
-        base = [] if replace else [get_default_constituents()]
+        if replace:
+            base = []
+        elif update:
+            base = [get_constituents()]
+        else:
+            base = [get_default_constituents()]
         self.db = ConstituentDB(*base, *sources)
         self.old_db = _CONSTITUENTS_CACHE["current"]
         _CONSTITUENTS_CACHE["current"] = self.db
