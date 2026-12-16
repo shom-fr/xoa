@@ -113,3 +113,13 @@ def test_plot_band_variance(ssh_spectra):
 
     with pytest.raises(exceptions.XoaError):
         xplot.plot_band_variance(var, ref="Unknown")
+
+
+def test_add_spectral_bands_outside_axis(ssh_spectra):
+    ax = xplot.plot_spectrum(ssh_spectra["Model"])
+    xmin, xmax = ax.get_xlim()
+    bands = {"before": (None, xmin / 2), "inside": (xmin * 2, xmax / 2), "after": (xmax * 2, None)}
+    patches = xplot.add_spectral_bands(ax, bands)
+    assert len(patches) == 1
+    assert [t.get_text() for t in ax.texts] == ["inside"]
+    assert ax.get_xlim() == (xmin, xmax)

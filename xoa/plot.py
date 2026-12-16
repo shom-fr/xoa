@@ -2045,6 +2045,8 @@ def _format_slope_(slope):
 def add_spectral_bands(ax, bands, colors=None, alpha=0.12, fontsize=8):
     """Shade bands of frequencies or wavenumbers and label them at the top of the axes
 
+    The bands outside the horizontal axis are skipped.
+
     Parameters
     ----------
     ax: matplotlib.axes.Axes
@@ -2068,6 +2070,8 @@ def add_spectral_bands(ax, bands, colors=None, alpha=0.12, fontsize=8):
     for i, (name, (lo, hi)) in enumerate(bands.items()):
         lo = xlim[0] if lo is None else lo
         hi = xlim[1] if hi is None else hi
+        if hi <= xlim[0] or lo >= xlim[1]:
+            continue  # outside the axis
         color = colors[i % len(colors)]
         patches.append(ax.axvspan(lo, hi, color=color, alpha=alpha, lw=0, zorder=0))
         # Stagger the labels of narrow bands on two rows so that they do not overlap
