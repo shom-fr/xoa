@@ -24,64 +24,12 @@ See :mod:`xoa.spectral` for xarray objects.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import contextlib
+import warnings
+
 import numpy as np
 
-#: Kinds of detrending, see :func:`detrend`
-DETREND_KINDS = ("none", "constant", "linear")
-
-
-def _check_detrend_kind(kind):
-    if kind is None or kind is False:
-        return "none"
-    if kind == "mean":
-        return "constant"
-    if kind not in DETREND_KINDS:
-        raise ValueError(f"Invalid detrend kind: {kind!r}. Choose one of {DETREND_KINDS}")
-    return kind
-
-
-def detrend(data, kind="linear", naxes=1):
-    """Remove a constant or a linear trend over the last axes, ignoring missing values
-
-    Parameters
-    ----------
-    data: numpy.ndarray
-    kind: {"linear", "constant", "none"}
-        ``"linear"`` removes a line in 1D and a plane in 2D, fitted by least squares
-        on the valid points; ``"constant"`` (or ``"mean"``) removes the mean.
-    naxes: int
-        Number of the last axes over which to detrend.
-
-    Return
-    ------
-    numpy.ndarray
-        Detrended data, in double precision, missing where `data` is missing, and
-        where there are fewer valid points than the parameters of the trend.
-    """
-    kind = _check_detrend_kind(kind)
-    data = np.asarray(data, dtype="d")
-    if kind == "none":
-        return data.copy()
-    shape = data.shape[-naxes:]
-    npix = int(np.prod(shape))
-    flat = data.reshape(-1, npix)
-    valid = np.isfinite(flat)
-    xz = np.where(valid, flat, 0.0)
-
-    # Design matrix: ones, then the normalised positions along each axis
-    terms = [np.ones(npix)]
-    if kind == "linear":
-        for pos in np.meshgrid(*(np.linspace(-1, 1, n) for n in shape), indexing="ij"):
-            terms.append(pos.ravel())
-    gmat = np.stack(terms, axis=1)  # (npix, nterms)
-
-    mat = np.einsum("pi,pj,rp->rij", gmat, gmat, valid.astype("d"))
-    rhs = np.einsum("pi,rp->ri", gmat, xz)
-    coefs = np.einsum("rij,rj->ri", np.linalg.pinv(mat), rhs)
-    trend = coefs @ gmat.T
-    out = np.where(valid, flat - trend, np.nan)
-    out[valid.sum(axis=1) < gmat.shape[1]] = np.nan
-    return out.reshape(data.shape)
+from .signal import _check_detrend_kind, detrend
 
 
 def get_taper(shape, window="hann"):
@@ -216,7 +164,7 @@ def psd_1d(
     window: str, tuple, None
         Taper applied to each segment, see :func:`get_taper`.
     detrend: {"linear", "constant", "none"}
-        Detrending of each segment, see :func:`detrend`.
+        Detrending of each segment, see :func:`xoa.core.signal.detrend`.
     min_valid: float
         Minimal fraction of the taper energy over valid points for a segment to be used.
     mask_taper: int
@@ -282,7 +230,7 @@ def psd_2d(
     window: str, tuple, None
         Separable taper, see :func:`get_taper`.
     detrend: {"linear", "constant", "none"}
-        ``"linear"`` removes a plane, see :func:`detrend`.
+        ``"linear"`` removes a plane, see :func:`xoa.core.signal.detrend`.
     min_valid: float
         Minimal fraction of the taper energy over valid points, below which the PSD is missing.
     mask_taper: int
@@ -430,15 +378,9 @@ def fit_power_law(k, psd, kmin=None, kmax=None):
     return slope, intercept
 
 
-class _ignore_mean_of_empty:
+@contextlib.contextmanager
+def _ignore_mean_of_empty():
     """Silence the warning of :func:`numpy.nanmean` over all-missing slices"""
-
-    def __enter__(self):
-        import warnings
-
-        self._ctx = warnings.catch_warnings()
-        self._ctx.__enter__()
+    with warnings.catch_warnings():
         warnings.filterwarnings("ignore", "Mean of empty slice", RuntimeWarning)
-
-    def __exit__(self, *args):
-        return self._ctx.__exit__(*args)
+        yield

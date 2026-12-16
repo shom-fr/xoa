@@ -1,11 +1,16 @@
 """
-Signal processing kernels: peaks, windows and quantiles of series.
+Signal processing kernels: peaks, windows and quantiles of series, and detrending.
 
 The numba kernels (peaks, windows, quantiles, rolling range) work on regularly
 sampled time series and take arrays with time as **first** axis, ``(nt, ...)``:
 the other axes (points, grid, depth) are flattened without a copy to
 ``(nt, npoints)`` and the points are processed independently and in parallel.
 A 1-D series ``(nt,)`` is a field with one point. NaNs are skipped.
+
+:func:`detrend` works instead over the **last** axes, like the FFT, so that it
+detrends series as well as fields, like a plane of the sea surface height.
+
+See :mod:`xoa.signal` for xarray objects.
 """
 
 # Copyright 2020-2026 Shom
@@ -277,3 +282,61 @@ def quantile_mask(x, quantile):
     """
     x = np.asarray(x)
     return _quantile_mask_kernel(_flat(x, float), float(quantile)).reshape(x.shape)
+
+
+#: Kinds of detrending, see :func:`detrend`
+DETREND_KINDS = ("none", "constant", "linear")
+
+
+def _check_detrend_kind(kind):
+    if kind is None or kind is False:
+        return "none"
+    if kind == "mean":
+        return "constant"
+    if kind not in DETREND_KINDS:
+        raise ValueError(f"Invalid detrend kind: {kind!r}. Choose one of {DETREND_KINDS}")
+    return kind
+
+
+def detrend(data, kind="linear", naxes=1):
+    """Remove a constant or a linear trend over the last axes, ignoring missing values
+
+    Parameters
+    ----------
+    data: numpy.ndarray
+    kind: {"linear", "constant", "none"}
+        ``"linear"`` removes a line in 1D and a plane in 2D, fitted by least squares
+        on the valid points; ``"constant"`` (or ``"mean"``) removes the mean.
+    naxes: int
+        Number of the last axes over which to detrend.
+
+    Return
+    ------
+    numpy.ndarray
+        Detrended data, in double precision, missing where `data` is missing, and
+        where there are fewer valid points than the parameters of the trend.
+    """
+    kind = _check_detrend_kind(kind)
+    data = np.asarray(data, dtype="d")
+    if kind == "none":
+        return data.copy()
+    shape = data.shape[-naxes:]
+    npix = int(np.prod(shape))
+    flat = data.reshape(-1, npix)
+    valid = np.isfinite(flat)
+    xz = np.where(valid, flat, 0.0)
+
+    # Design matrix: ones, then the normalised positions along each axis
+    terms = [np.ones(npix)]
+    if kind == "linear":
+        for pos in np.meshgrid(*(np.linspace(-1, 1, n) for n in shape), indexing="ij"):
+            terms.append(pos.ravel())
+    gmat = np.stack(terms, axis=1)  # (npix, nterms)
+
+    mat = np.einsum("pi,pj,rp->rij", gmat, gmat, valid.astype("d"))
+    rhs = np.einsum("pi,rp->ri", gmat, xz)
+    coefs = np.einsum("rij,rj->ri", np.linalg.pinv(mat), rhs)
+    trend = coefs @ gmat.T
+    out = np.where(valid, flat - trend, np.nan)
+    out[valid.sum(axis=1) < gmat.shape[1]] = np.nan
+    return out.reshape(data.shape)

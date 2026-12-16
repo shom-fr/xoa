@@ -62,7 +62,7 @@ def test_plot_spectrum_compare(ssh_spectra):
     labels = [line.get_label() for line in ax.get_lines()]
     assert labels[:2] == ["Model", "Altimetry"]
     texts = [t.get_text().strip() for t in ax.texts]
-    assert "k⁻⁵" in texts and "k⁻¹¹ᐟ³" in texts
+    assert "$k^{-5}$" in texts and "$k^{-11/3}$" in texts
     assert "large" in texts and "small" in texts
     assert ax.get_legend() is not None
     assert "cpkm" in ax.get_xlabel()
@@ -84,9 +84,41 @@ def test_plot_spectrum_not_1d(ssh_spectra):
         xplot.plot_spectrum(spec)
 
 
-def test_format_slope():
-    assert xplot._format_slope_(-3) == "k⁻³"
-    assert xplot._format_slope_(-5 / 3) == "k⁻⁵ᐟ³"
+def test_plot_spectrum_squeeze(ssh_spectra):
+    """The dimensions of size 1 other than the spectral one are dropped"""
+    spec = ssh_spectra["Model"].expand_dims(depth=[5.0])
+    ax = xplot.plot_spectrum(spec)
+    assert len(ax.get_lines()) == 1
+
+
+def test_format_power_law():
+    assert xplot.format_power_law(-3) == "k⁻³"
+    assert xplot.format_power_law(-5 / 3) == "k⁻⁵ᐟ³"
+    assert xplot.format_power_law(-2, var="ω") == "ω⁻²"
+    assert xplot.format_power_law(-0.33, max_denominator=3) == "k⁻¹ᐟ³"
+    assert xplot.format_power_law(-11 / 3, math=True) == "$k^{-11/3}$"
+
+
+@pytest.mark.parametrize(
+    "units, label",
+    [
+        ("degC2 cpd-1", "Power spectral density [°C² / cpd]"),
+        ("m2 cpkm-1", "Power spectral density [m² / cpkm]"),
+        ("(m s-1)2 cpd-1", "Power spectral density [(m s-1)² / cpd]"),
+        ("m2 / (cycles per m)", "Power spectral density [m² / cycles per m]"),
+        ("m2", "Power spectral density [m²]"),
+        (None, "Power spectral density"),
+    ],
+)
+def test_get_psd_label(units, label):
+    """No superscript minus in the labels: many fonts lack it"""
+    attrs = {"units": units} if units else {}
+    assert xplot._get_psd_label_(xr.DataArray([1.0], attrs=attrs)) == label
+
+
+def test_plot_spectrum_psd_label(ssh_spectra):
+    ax = xplot.plot_spectrum(ssh_spectra["Model"])
+    assert ax.get_ylabel() == "Power spectral density [m² / cpkm]"
 
 
 def test_plot_spectrum_2d():
@@ -123,3 +155,11 @@ def test_add_spectral_bands_outside_axis(ssh_spectra):
     assert len(patches) == 1
     assert [t.get_text() for t in ax.texts] == ["inside"]
     assert ax.get_xlim() == (xmin, xmax)
+
+
+def test_add_spectral_bands_from_variances(ssh_spectra):
+    """The bands can be those of the variances of band_variance"""
+    spec = ssh_spectra["Model"]
+    var = xspectral.band_variance(spec, {"large": (None, 1 / 100), "small": (1 / 100, None)})
+    ax = xplot.plot_spectrum(spec, bands=var)
+    assert [t.get_text() for t in ax.texts] == ["large", "small"]

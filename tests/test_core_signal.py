@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 from scipy.signal import find_peaks
 
+from xoa.core import signal as csignal
 from xoa.core.signal import (
     peak_mask,
     quantile_mask,
@@ -121,3 +122,32 @@ class TestQuantileMask:
 
 
 # %% TestDetectWiggles1d
+
+
+# %% detrend
+
+
+@pytest.mark.parametrize("kind", ["constant", "linear"])
+def test_detrend_removes_plane(kind):
+    plane = np.add.outer(np.arange(20.0), 3 * np.arange(30.0)) + 5
+    plane[2:5, 3:9] = np.nan
+    out = csignal.detrend(plane, kind, naxes=2)
+    assert np.isnan(out[3, 4])
+    if kind == "linear":
+        np.testing.assert_allclose(out[np.isfinite(out)], 0, atol=1e-10)
+    else:
+        np.testing.assert_allclose(np.nanmean(out), 0, atol=1e-10)
+
+
+def test_detrend_too_few_points():
+    data = np.full((2, 5), np.nan)
+    data[0] = np.arange(5.0)
+    data[1, 0] = 1.0
+    out = csignal.detrend(data, "linear")
+    np.testing.assert_allclose(out[0], 0, atol=1e-12)
+    assert np.isnan(out[1]).all()
+
+
+def test_detrend_invalid():
+    with pytest.raises(ValueError):
+        csignal.detrend(np.ones(4), "quadratic")

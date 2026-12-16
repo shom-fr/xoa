@@ -125,3 +125,97 @@ def test_band_variance_list(ssh):
     var = xspectral.band_variance(spec, [(None, 0.02), (0.02, None)])
     assert var.ssh.sizes["band"] == 2
     assert "wavelength" not in var.coords
+
+
+def test_frequency_spectrum_duration(mooring):
+    """The segments can be durations along time"""
+    expected = xspectral.frequency_spectrum(mooring, nperseg=24 * 15, noverlap=24 * 5)
+    for nperseg, noverlap in (("15D", "5D"), (np.timedelta64(15, "D"), np.timedelta64(120, "h"))):
+        spec = xspectral.frequency_spectrum(mooring, nperseg=nperseg, noverlap=noverlap)
+        xr.testing.assert_allclose(spec, expected)
+
+
+def test_frequency_spectrum_duration_errors(mooring):
+    with pytest.raises(exceptions.XoaError, match="two points"):
+        xspectral.frequency_spectrum(mooring, nperseg="30min")
+    series = mooring.isel(depth=0, drop=True).assign_coords(time=np.arange(mooring.time.size))
+    with pytest.raises(exceptions.XoaError, match="duration"):
+        xspectral.frequency_spectrum(series, dim="time", nperseg="1D")
+
+
+def test_get_sampling_step(mooring):
+    assert xspectral.get_sampling_step(mooring.time) == (pytest.approx(1 / 24), "cpd")
+    assert xspectral.get_sampling_step(mooring.time, "cph") == (pytest.approx(1), "cph")
+    depth = xr.DataArray([0.0, 2.0, 4.0], dims="depth", name="depth", attrs={"units": "m"})
+    assert xspectral.get_sampling_step(depth) == (2.0, "cycles per m")
+    with pytest.raises(exceptions.XoaError, match="regular"):
+        xspectral.get_sampling_step(depth.copy(data=[0.0, 1.0, 3.0]))
+    with pytest.raises(ValueError, match="units"):
+        xspectral.get_sampling_step(mooring.time, "cpy")
+
+
+@pytest.mark.parametrize(
+    "data_units, spectral_units, expected",
+    [
+        ("m", "cpkm", "m2 cpkm-1"),
+        ("m s-1", "cpd", "(m s-1)2 cpd-1"),
+        ("m", "cycles per m", "m2 / (cycles per m)"),
+        ("m", None, "m2"),
+        (None, "cpd", None),
+    ],
+)
+def test_get_psd_units(data_units, spectral_units, expected):
+    assert xspectral.get_psd_units(data_units, spectral_units) == expected
+
+
+def test_get_spectral_dim(mooring):
+    spec = xspectral.frequency_spectrum(mooring)
+    assert xspectral.get_spectral_dim(spec) == "frequency"
+    assert xspectral.get_spectral_dim(spec, "depth") == "depth"
+    assert xspectral.get_spectral_dim(xr.DataArray([1.0, 2.0], dims="k")) == "k"
+    with pytest.raises(exceptions.XoaError):
+        xspectral.get_spectral_dim(xr.DataArray(np.ones((2, 2)), dims=("a", "b")))
+
+
+def test_spectral_slope_range(mooring):
+    """The range of the fit is in the attributes of the slopes"""
+    spec = xspectral.frequency_spectrum(mooring.to_dataset())
+    slope = xspectral.spectral_slope(spec, kmin=2.5)
+    assert slope.temp.attrs["kmin"] == 2.5
+    assert np.isnan(slope.temp.attrs["kmax"])
+
+
+def test_get_bands(mooring):
+    bands = {"subtidal": (None, 0.8), "semidiurnal": (1.7, 2.2), "high": (2.2, None)}
+    var = xspectral.band_variance(xspectral.frequency_spectrum(mooring), bands)
+    assert xspectral.get_bands(var) == bands
+    assert xspectral.get_bands(var.to_dataset(name="temp")) == bands
+    with pytest.raises(exceptions.XoaError, match="kmin"):
+        xspectral.get_bands(var.drop_vars("kmin"))
+
+
+def test_spectral_attrs(mooring):
+    """The attributes describe the spectra of the data, the copied variables keep theirs"""
+    ds = mooring.to_dataset().assign(
+        flag=("x", [1], {"long_name": "Flag"}),
+    )
+    ds.temp.attrs.update(standard_name="sea_water_temperature", valid_min=-2.0)
+    spec = xspectral.frequency_spectrum(ds)
+    assert spec.temp.attrs == {
+        "long_name": "Power spectral density of Temperature",
+        "units": "degC2 cpd-1",
+    }
+    slope = xspectral.spectral_slope(spec)
+    assert (
+        slope.temp.attrs["long_name"] == "Spectral slope of Power spectral density of Temperature"
+    )
+    var = xspectral.band_variance(spec, {"sd": (1.7, 2.2)})
+    assert var.temp.attrs == {"long_name": "Variance in band of Temperature", "units": "degC2"}
+    for out in (spec, slope, var):
+        xr.testing.assert_identical(out.flag, ds.flag)
+
+
+def test_band_variance_dataarray_attrs(mooring):
+    var = xspectral.band_variance(xspectral.frequency_spectrum(mooring), {"sd": (1.7, 2.2)})
+    assert var.name == "temp"
+    assert var.attrs == {"long_name": "Variance in band of Temperature", "units": "degC2"}

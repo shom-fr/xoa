@@ -33,6 +33,7 @@ Package API
     xoa.plot
     xoa.poly
     xoa.regrid
+    xoa.signal
     xoa.spectral
     xoa.stats
     xoa.thermdyn

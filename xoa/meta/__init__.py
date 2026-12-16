@@ -8,6 +8,13 @@ from platformdirs import user_config_dir
 from .. import exceptions, misc
 from . import configs, general
 from .categories import MetaCoordSpecs, MetaVarSpecs  # noqa: F401
+from .derive import (  # noqa: F401
+    assign_derived_attrs,
+    get_derived_attrs,
+    units_divide,
+    units_multiply,
+    units_power,
+)
 from .general import MetaSpecs  # noqa: F401
 from .sglocator import SGLocator  # noqa: F401
 

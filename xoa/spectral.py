@@ -8,7 +8,10 @@ Spectral analysis of xarray objects
 - :func:`spectral_slope`: slope of a spectrum in log-log space over a range, to diagnose
   the energy cascade (like ``k^-5`` or ``k^-11/3`` for the sea surface height).
 - :func:`band_variance`: variance in bands of frequencies or wavenumbers, to compare the
-  energy of two datasets at different scales.
+  energy of two datasets at different scales, and :func:`get_bands` to read them back.
+- :func:`get_spectral_dim`, :func:`get_sampling_step` and :func:`get_psd_units`: helpers
+  to find the spectral dimension, the regular step of a coordinate and the units of
+  spectra.
 
 The spectra are normalised so that their integral is the variance of the detrended data.
 Missing values, like land points or gaps, are filled with zeros after detrending and
@@ -36,13 +39,16 @@ See :mod:`xoa.core.spectral` for the numpy engine.
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import datetime
 import warnings
 
 import numpy as np
+import pandas as pd
 import xarray as xr
 
 from . import coords as xcoords
 from . import exceptions
+from . import meta as xmeta
 from .core import spectral as cspectral
 
 #: Units of the frequencies of time series, and their sampling step in seconds
@@ -56,21 +62,50 @@ STEP_RTOL = 0.01
 
 
 def _get_dim(obj, dim, getter, what):
-    if dim is not None:
-        return dim
-    if isinstance(obj, xr.Dataset):
-        for da in obj.data_vars.values():
-            if (dim := getter(da, errors="ignore")) is not None:
-                return dim
-    else:
-        dim = getter(obj, errors="ignore")
+    """`dim`, or the dimension that `getter` finds, like :func:`xoa.coords.get_tdim`"""
+    dim = dim if dim is not None else getter(obj, errors="ignore")
     if dim is None:
         raise exceptions.XoaError(f"Cannot infer the {what} dimension: please specify it")
     return dim
 
 
-def _get_step(coord, units):
-    """Sampling step of a 1D coordinate, and the units of the frequencies"""
+def get_sampling_step(coord, units=None):
+    """Regular sampling step of a 1D coordinate, and the units of its frequencies
+
+    Parameters
+    ----------
+    coord: xarray.DataArray
+        1D coordinate, like time.
+    units: str, None
+        Units of the frequencies of time coordinates: ``"cpd"`` (cycles per day, the
+        default), ``"cph"`` or ``"cps"``, see :data:`FREQUENCY_UNITS`.
+        The frequencies of the other coordinates are in cycles per units of the
+        coordinate.
+
+    Return
+    ------
+    float
+        The step, in days, hours or seconds for time coordinates depending on `units`,
+        and in the units of the coordinate otherwise.
+    str
+        The units of the frequencies.
+
+    Raises
+    ------
+    xoa.exceptions.XoaError
+        If the coordinate has fewer than two points or is not regular, within
+        :data:`STEP_RTOL`: resample it first.
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        import xarray as xr
+        from xoa.spectral import get_sampling_step
+        time = xr.date_range("2024-01-01", periods=48, freq="h")
+        get_sampling_step(xr.DataArray(time, dims="time", name="time"), "cph")
+    """
     values = coord.values
     if values.size < 2:
         raise exceptions.XoaError(f"Too few points along {coord.name} for a spectrum")
@@ -90,38 +125,74 @@ def _get_step(coord, units):
     return step, units
 
 
-def _psd_units(obj, units):
-    data_units = obj.attrs.get("units") if isinstance(obj, xr.DataArray) else None
-    if not data_units:
+def get_psd_units(data_units, spectral_units=None):
+    """Units of a power spectral density, from those of the data and of the frequencies
+
+    Parameters
+    ----------
+    data_units: str, None
+    spectral_units: str, None
+        Units of the frequencies or wavenumbers, like ``"cpd"`` or ``"cpkm"``.
+
+    Return
+    ------
+    str, None
+        CF-like units, or None without `data_units`.
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        from xoa.spectral import get_psd_units
+        get_psd_units("m", "cpkm")
+        get_psd_units("m s-1", "cycles per m")
+    """
+    return xmeta.units_divide(xmeta.units_power(data_units, 2), spectral_units)
+
+
+#: Long name of the spectra, followed by that of their data
+_PSD_LONG_NAME = "Power spectral density"
+
+
+def _transformed(obj, dims):
+    """Names of the variables of a dataset that have the dimensions `dims`"""
+    if isinstance(obj, xr.DataArray):
         return None
-    squared = f"{data_units}2" if " " not in data_units else f"({data_units})2"
-    if not units:
-        return squared
-    return f"{squared} {units}-1" if " " not in units else f"{squared} / ({units})"
+    return [name for name, da in obj.data_vars.items() if set(dims) <= set(da.dims)]
 
 
-def _finalize(out, obj, long_name, units):
-    """Set the attributes of the spectra"""
-    if isinstance(out, xr.Dataset):
-        for name, da in out.data_vars.items():
-            if name in obj.data_vars:
-                da.attrs.update(
-                    long_name=f"{long_name} of {obj[name].attrs.get('long_name', name)}"
-                )
-                if psd_units := _psd_units(obj[name], units):
-                    da.attrs["units"] = psd_units
-        return out
-    out.name = obj.name
-    out.attrs["long_name"] = f"{long_name} of {obj.attrs.get('long_name', obj.name or 'data')}"
-    if psd_units := _psd_units(obj, units):
-        out.attrs["units"] = psd_units
-    return out
+def _finalize(out, obj, units, dims):
+    """Set the attributes of the spectra along `dims` of `obj`
+
+    See :func:`xoa.meta.assign_derived_attrs`.
+    """
+    return xmeta.assign_derived_attrs(
+        out,
+        obj,
+        _PSD_LONG_NAME,
+        names=_transformed(obj, dims),
+        units=lambda u: get_psd_units(u, units),
+    )
 
 
 def _apply(func, obj, dims, out_dims, out_sizes, **kwargs):
     from .parallel import apply_ufunc_over_dims
 
     return apply_ufunc_over_dims(func, obj, dims, out_dims, out_sizes, dtype="d", **kwargs)
+
+
+def _as_npoints(length, step, units, name):
+    """Number of points of a length, possibly a duration, sampled every `step`"""
+    if length is None:
+        return None
+    # Note that numpy.timedelta64 is a numpy.integer
+    if not isinstance(length, (str, np.timedelta64, datetime.timedelta)):
+        return int(length)
+    if units not in FREQUENCY_UNITS:
+        raise exceptions.XoaError(f"{name} can be a duration only along a time coordinate")
+    seconds = pd.Timedelta(length).total_seconds()
+    return int(round(seconds / (step * FREQUENCY_UNITS[units])))
 
 
 def frequency_spectrum(
@@ -146,11 +217,13 @@ def frequency_spectrum(
         The variables of a dataset that lack `dim` are copied.
     dim: str, None
         Dimension of the spectrum, which defaults to the time dimension.
-    nperseg: int, None
-        Number of points of the Welch segments, which defaults to all the points.
+    nperseg: int, str, numpy.timedelta64, datetime.timedelta, None
+        Length of the Welch segments, which defaults to all the points: a number of
+        points, or a duration for time coordinates, like ``"15D"``.
         Shorter segments reduce the noise of the spectrum and its resolution.
-    noverlap: int, None
-        Overlap of the segments, which defaults to half a segment.
+    noverlap: int, str, numpy.timedelta64, datetime.timedelta, None
+        Overlap of the segments, as a number of points or a duration, which defaults to
+        half a segment.
     window: str, tuple, None
         Taper of the segments, see :func:`xoa.core.spectral.get_taper`.
     detrend: {"linear", "constant", "none"}
@@ -186,15 +259,19 @@ def frequency_spectrum(
         time = xr.date_range("2024-01-01", periods=24 * 60, freq="h")
         t = np.arange(time.size)
         temp = xr.DataArray(np.sin(2 * np.pi * t / 12.42), dims="time", coords={"time": time})
-        spec = frequency_spectrum(temp, nperseg=24 * 15)
+        spec = frequency_spectrum(temp, nperseg="15D")
         float(spec.frequency[spec.argmax("frequency")])  # M2 in cycles per day
     """
     dim = _get_dim(obj, dim, xcoords.get_tdim, "time")
     if dim not in obj.coords:
         raise exceptions.XoaError(f"The dimension {dim} has no coordinate")
-    step, units = _get_step(obj[dim], units)
+    step, units = get_sampling_step(obj[dim], units)
     n = obj.sizes[dim] - bool(prewhiten)
-    nperseg = n if nperseg is None else min(int(nperseg), n)
+    nperseg = _as_npoints(nperseg, step, units, "nperseg")
+    noverlap = _as_npoints(noverlap, step, units, "noverlap")
+    nperseg = n if nperseg is None else min(nperseg, n)
+    if nperseg < 2:
+        raise exceptions.XoaError("The segments must have at least two points")
     freqs = cspectral.get_frequencies(nperseg, step)
 
     def func(data, **kwargs):
@@ -221,7 +298,7 @@ def frequency_spectrum(
         out = out.assign_coords(
             period=(out_dim, 1.0 / out[out_dim].values, {"long_name": "Period", "units": units[2:]})
         )
-    return _finalize(out, obj, "Power spectral density", units)
+    return _finalize(out, obj, units, [dim])
 
 
 def _get_grid_steps(obj, xdim, ydim, dx, dy, units):
@@ -360,15 +437,37 @@ def wavenumber_spectrum(
                 xdim_out: (xdim_out, kx, {"long_name": "Wavenumber along x", "units": units}),
             }
         )
-    return _finalize(out, obj, "Power spectral density", units)
+    return _finalize(out, obj, units, [ydim, xdim])
 
 
-def _get_spectral_dim(spec, dim):
+def get_spectral_dim(spec, dim=None):
+    """Spectral dimension of spectra
+
+    Parameters
+    ----------
+    spec: xarray.DataArray, xarray.Dataset
+        Spectra, like those of :func:`frequency_spectrum` or :func:`wavenumber_spectrum`.
+    dim: str, None
+        Returned as is when not None.
+
+    Return
+    ------
+    str
+        `dim`, else ``wavenumber`` or ``frequency``, else the only dimension of a 1D
+        array.
+
+    Raises
+    ------
+    xoa.exceptions.XoaError
+        If the dimension cannot be inferred.
+    """
     if dim is not None:
         return dim
     for name in ("wavenumber", "frequency"):
         if name in spec.dims:
             return name
+    if isinstance(spec, xr.DataArray) and spec.ndim == 1:
+        return spec.dims[0]
     raise exceptions.XoaError("Cannot infer the spectral dimension: please specify it")
 
 
@@ -387,7 +486,8 @@ def spectral_slope(spec, kmin=None, kmax=None, dim=None):
     Return
     ------
     xarray.DataArray, xarray.Dataset
-        Slopes, without the spectral dimension.
+        Slopes, without the spectral dimension, with the range of the fit in their
+        ``kmin`` and ``kmax`` attributes, NaN meaning unbounded.
 
     Example
     -------
@@ -397,7 +497,7 @@ def spectral_slope(spec, kmin=None, kmax=None, dim=None):
         spec = wavenumber_spectrum(ds.ssh).mean("time")
         spectral_slope(spec, kmin=1 / 250, kmax=1 / 70)
     """
-    dim = _get_spectral_dim(spec, dim)
+    dim = get_spectral_dim(spec, dim)
     k = spec[dim].values
 
     def func(data):
@@ -412,12 +512,16 @@ def spectral_slope(spec, kmin=None, kmax=None, dim=None):
         dask="parallelized",
         output_dtypes=["d"],
         keep_attrs=False,
+        on_missing_core_dim="copy",
     )
-    if isinstance(out, xr.DataArray):
-        out.attrs["long_name"] = "Spectral slope"
-    else:
-        for da in out.data_vars.values():
-            da.attrs["long_name"] = "Spectral slope"
+    names = _transformed(spec, [dim])
+    out = xmeta.assign_derived_attrs(out, spec, "Spectral slope", names=names)
+    bounds = {
+        "kmin": np.nan if kmin is None else float(kmin),
+        "kmax": np.nan if kmax is None else float(kmax),
+    }
+    for da in [out] if names is None else [out[name] for name in names]:
+        da.attrs.update(bounds)
     return out
 
 
@@ -449,12 +553,18 @@ def band_variance(spec, bands, dim=None, band_dim="band"):
 
         bands = {"large": (None, 1 / 300), "meso": (1 / 300, 1 / 50), "submeso": (1 / 50, None)}
         band_variance(wavenumber_spectrum(ds.ssh).mean("time"), bands)
+
+    See also
+    --------
+    get_bands
     """
-    dim = _get_spectral_dim(spec, dim)
+    dim = get_spectral_dim(spec, dim)
     if not isinstance(bands, dict):
         bands = {f"{lo}-{hi}": (lo, hi) for lo, hi in bands}
+    names = _transformed(spec, [dim])
     k = spec[dim]
     dk = xr.DataArray(np.gradient(k.values), dims=dim) if k.size > 1 else xr.ones_like(k)
+    work = spec if names is None else spec[names]
     out = []
     for lo, hi in bands.values():
         mask = xr.ones_like(k, dtype=bool)
@@ -462,7 +572,7 @@ def band_variance(spec, bands, dim=None, band_dim="band"):
             mask &= k >= lo
         if hi is not None:
             mask &= k < hi
-        out.append((spec * dk).where(mask).sum(dim, min_count=1, keep_attrs=False))
+        out.append((work * dk).where(mask).sum(dim, min_count=1, keep_attrs=False))
     out = xr.concat(out, band_dim, coords="minimal", compat="override")
     nan = np.nan
     out = out.assign_coords(
@@ -475,9 +585,65 @@ def band_variance(spec, bands, dim=None, band_dim="band"):
     out = out.drop_vars(
         [c for c in ("wavelength", "period") if c in out.coords and dim in out[c].dims]
     )
-    if isinstance(out, xr.DataArray):
-        out.attrs["long_name"] = "Variance in band"
-    else:
-        for da in out.data_vars.values():
-            da.attrs["long_name"] = "Variance in band"
-    return out
+
+    # The variance in a band is the integral of the spectrum over it, a variance of
+    # the source of the spectrum
+    def get_attrs(da):
+        attrs = dict(da.attrs)
+        long_name = attrs.get("long_name", "")
+        if long_name.startswith(_PSD_LONG_NAME + " of "):
+            attrs["long_name"] = long_name[len(_PSD_LONG_NAME + " of ") :]
+        attrs.setdefault("long_name", da.name)
+        return xmeta.get_derived_attrs(
+            attrs,
+            "Variance in band",
+            units=lambda u: xmeta.units_multiply(u, k.attrs.get("units")),
+        )
+
+    if names is None:
+        return out.rename(spec.name).assign_attrs(get_attrs(spec))
+    for name in names:
+        out[name].attrs = get_attrs(spec[name])
+    others = {name: da for name, da in spec.data_vars.items() if name not in names}
+    return out.assign(others).assign_attrs(spec.attrs)
+
+
+def get_bands(var, band_dim="band"):
+    """Bands of the variances of :func:`band_variance`
+
+    Parameters
+    ----------
+    var: xarray.DataArray, xarray.Dataset
+        Variances with the ``kmin`` and ``kmax`` coordinates along `band_dim`.
+    band_dim: str
+
+    Return
+    ------
+    dict
+        Names of the bands mapped to ``(kmin, kmax)``, None meaning unbounded, like the
+        `bands` of :func:`band_variance` and of :func:`xoa.plot.add_spectral_bands`.
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        import numpy as np, xarray as xr
+        from xoa.spectral import band_variance, get_bands
+        k = np.linspace(0.01, 1, 100)
+        spec = xr.DataArray(k**-3, dims="wavenumber", coords={"wavenumber": k})
+        get_bands(band_variance(spec, {"large": (None, 0.1), "small": (0.1, None)}))
+    """
+    for name in ("kmin", "kmax"):
+        if name not in var.coords or var[name].dims != (band_dim,):
+            raise exceptions.XoaError(f"The variances have no {name} coordinate along {band_dim}")
+
+    def bound(value):
+        return None if np.isnan(value) else float(value)
+
+    return {
+        str(name): (bound(lo), bound(hi))
+        for name, lo, hi in zip(
+            var[band_dim].values, var["kmin"].values, var["kmax"].values, strict=True
+        )
+    }
