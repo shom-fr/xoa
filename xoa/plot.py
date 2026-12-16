@@ -1996,7 +1996,7 @@ def _get_psd_label_(da):
 
 
 def _squeeze_spectrum_(da, dim):
-    """Drop the dimensions of size 1 other than the spectral one"""
+    """Drop the dimensions of size 1 other than `dim`, like the spectral or band one"""
     return da.squeeze([d for d in da.dims if d != dim and da.sizes[d] == 1], drop=True)
 
 
@@ -2287,7 +2287,7 @@ def plot_band_variance(var, ax=None, ref=None, band_dim="band", log=False, legen
     ----------
     var: xarray.DataArray, list, dict
         Variances of :func:`xoa.spectral.band_variance`, 1D along `band_dim`, or a list or
-        dict of labels to them.
+        dict of labels to them. The other dimensions of size 1 are dropped.
     ax: matplotlib.axes.Axes, None
     ref: str, None
         Label of the reference: the bars are then the ratios to it, with a line at 1.
@@ -2302,7 +2302,7 @@ def plot_band_variance(var, ax=None, ref=None, band_dim="band", log=False, legen
     ------
     matplotlib.axes.Axes
     """
-    variances = _as_spectra_(var)
+    variances = {label: _squeeze_spectrum_(da, band_dim) for label, da in _as_spectra_(var).items()}
     if ref is not None:
         if ref not in variances:
             raise exceptions.XoaError(f"Unknown reference: {ref!r}")

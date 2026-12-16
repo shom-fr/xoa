@@ -163,3 +163,13 @@ def test_add_spectral_bands_from_variances(ssh_spectra):
     var = xspectral.band_variance(spec, {"large": (None, 1 / 100), "small": (1 / 100, None)})
     ax = xplot.plot_spectrum(spec, bands=var)
     assert [t.get_text() for t in ax.texts] == ["large", "small"]
+
+
+def test_plot_band_variance_squeeze(ssh_spectra):
+    """The dimensions of size 1 other than the band one are dropped"""
+    bands = {"large": (None, 1 / 100), "small": (1 / 100, None)}
+    var = xspectral.band_variance(ssh_spectra["Model"], bands).expand_dims(depth=[5.0])
+    ax = xplot.plot_band_variance({"Model": var, "Ref": var * 2}, ref="Ref")
+    np.testing.assert_allclose([p.get_height() for p in ax.patches], 0.5)
+    with pytest.raises(exceptions.XoaError, match="1D"):
+        xplot.plot_band_variance(xr.concat([var, var], "depth"))
