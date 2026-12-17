@@ -92,7 +92,10 @@ def test_get_derived_attrs_fallbacks(temp):
 
 
 def test_assign_derived_attrs_dataarray(temp):
-    out = xmeta.assign_derived_attrs(temp.mean().rename(None), temp, "Mean", units=True)
+    # The attributes kept by the operation are replaced
+    out = xmeta.assign_derived_attrs(
+        temp.mean(keep_attrs=True).rename(None), temp, "Mean", units=True
+    )
     assert out.name == "temp"
     assert out.attrs == {"long_name": "Mean of Temperature", "units": "degC"}
     assert temp.attrs["long_name"] == "Temperature"
@@ -106,7 +109,7 @@ def test_assign_derived_attrs_dataset(temp):
         {"temp": temp, "sal": temp.rename("sal"), "flag": ((), 1, {"long_name": "Flag"})}
     )
     out = xmeta.assign_derived_attrs(ds.mean(keep_attrs=True), ds, "Mean", names=["temp", "sal"])
-    assert out.temp.attrs["long_name"] == "Mean of Temperature"
+    assert out.temp.attrs == {"long_name": "Mean of Temperature"}
     assert out.flag.attrs == {"long_name": "Flag"}
     assert ds.temp.attrs["long_name"] == "Temperature"
     out = xmeta.assign_derived_attrs(ds.mean(keep_attrs=True), ds, "Mean")

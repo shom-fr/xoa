@@ -214,7 +214,9 @@ def assign_derived_attrs(out, src, operation, names=None, **kwargs):
     Return
     ------
     xarray.DataArray, xarray.Dataset
-        A copy of `out`, a data array taking the name of `src`.
+        A copy of `out`, a data array taking the name of `src`. The attributes of the
+        transformed variables are replaced, so that those of the source that `out` may
+        have kept, like ``standard_name``, are dropped.
 
     Example
     -------
@@ -229,10 +231,11 @@ def assign_derived_attrs(out, src, operation, names=None, **kwargs):
             raise TypeError("The source of a data array must be a data array")
         out = out.copy(deep=False)
         out.name = src.name
-        return out.assign_attrs(get_derived_attrs(src, operation, **kwargs))
+        out.attrs = get_derived_attrs(src, operation, **kwargs)
+        return out
     out = out.copy()
     names = src.data_vars if names is None else names
     for name in out.data_vars:
         if name in src.data_vars and name in names:
-            out[name] = out[name].assign_attrs(get_derived_attrs(src[name], operation, **kwargs))
+            out[name].attrs = get_derived_attrs(src[name], operation, **kwargs)
     return out
