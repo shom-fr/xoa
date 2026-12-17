@@ -173,3 +173,10 @@ def test_plot_band_variance_squeeze(ssh_spectra):
     np.testing.assert_allclose([p.get_height() for p in ax.patches], 0.5)
     with pytest.raises(exceptions.XoaError, match="1D"):
         xplot.plot_band_variance(xr.concat([var, var], "depth"))
+
+
+def test_plot_spectrum_same_names(ssh_spectra):
+    """Spectra of the same variable in a list are all plotted"""
+    spectra = [ssh_spectra["Model"].rename("ssh"), ssh_spectra["Altimetry"].rename("ssh")]
+    ax = xplot.plot_spectrum(spectra)
+    assert len(ax.get_lines()) == 2

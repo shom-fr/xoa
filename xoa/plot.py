@@ -1965,15 +1965,6 @@ _ROSE_V = ["vgeo", "vy", "v", "vsurf", "vbt", "vbc", "vgeos", "v10m", "vy10m", "
 # %% spectra
 
 
-def _as_spectra_(spec):
-    """Turn a data array, or a list or dict of them, into a dict of labels to arrays"""
-    if isinstance(spec, xr.DataArray):
-        return {spec.name: spec}
-    if isinstance(spec, dict):
-        return dict(spec)
-    return {da.name if da.name is not None else i: da for i, da in enumerate(spec)}
-
-
 def _get_psd_label_(da):
     """Label of a power spectral density, like ``Power spectral density [°C² / cpd]``
 
@@ -2159,6 +2150,8 @@ def plot_spectrum(
         :func:`xoa.spectral.wavenumber_spectrum`, or a list or dict of labels to spectra
         to compare them, like a model and observations. Average them first over the other
         dimensions, like time: only the dimensions of size 1 are dropped.
+        The spectra of a list are labelled by their names, see
+        :func:`xoa.misc.as_labelled_dict`: use a dict to choose the labels.
     ax: matplotlib.axes.Axes, None
     dim: str, None
         Spectral dimension, ``wavenumber`` or ``frequency`` by default.
@@ -2198,7 +2191,7 @@ def plot_spectrum(
     xoa.spectral.wavenumber_spectrum
     xoa.spectral.frequency_spectrum
     """
-    spectra = _as_spectra_(spec)
+    spectra = xmisc.as_labelled_dict(spec)
     if ax is None:
         _, ax = plt.subplots(figsize=(6, 4.5), constrained_layout=True)
     first = None
@@ -2287,7 +2280,8 @@ def plot_band_variance(var, ax=None, ref=None, band_dim="band", log=False, legen
     ----------
     var: xarray.DataArray, list, dict
         Variances of :func:`xoa.spectral.band_variance`, 1D along `band_dim`, or a list or
-        dict of labels to them. The other dimensions of size 1 are dropped.
+        dict of labels to them, see :func:`xoa.misc.as_labelled_dict`.
+        The other dimensions of size 1 are dropped.
     ax: matplotlib.axes.Axes, None
     ref: str, None
         Label of the reference: the bars are then the ratios to it, with a line at 1.
@@ -2302,7 +2296,9 @@ def plot_band_variance(var, ax=None, ref=None, band_dim="band", log=False, legen
     ------
     matplotlib.axes.Axes
     """
-    variances = {label: _squeeze_spectrum_(da, band_dim) for label, da in _as_spectra_(var).items()}
+    variances = {
+        label: _squeeze_spectrum_(da, band_dim) for label, da in xmisc.as_labelled_dict(var).items()
+    }
     if ref is not None:
         if ref not in variances:
             raise exceptions.XoaError(f"Unknown reference: {ref!r}")

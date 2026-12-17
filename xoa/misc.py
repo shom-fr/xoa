@@ -854,6 +854,43 @@ class ArgTuple:
         return argso[0]
 
 
+def as_labelled_dict(objs):
+    """Turn one xarray object, or a list or dict of them, into a dict of labels to objects
+
+    Parameters
+    ----------
+    objs: xarray.DataArray, xarray.Dataset, list, dict
+        A dict is returned as a copy: it is the way to choose the labels.
+
+    Return
+    ------
+    dict
+        The objects labelled by their names, or by their positions if their names are
+        missing or not unique, so that none is lost.
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        import xarray as xr
+        from xoa.misc import as_labelled_dict
+        model, obs = xr.DataArray([1.0], name="model"), xr.DataArray([2.0], name="obs")
+        list(as_labelled_dict([model, obs]))
+        list(as_labelled_dict([model, model]))
+        list(as_labelled_dict({"Model": model, "Observations": obs}))
+    """
+    if isinstance(objs, dict):
+        return dict(objs)
+    if hasattr(objs, "dims"):  # a single xarray object
+        objs = [objs]
+    objs = list(objs)
+    names = [getattr(obj, "name", None) for obj in objs]
+    if None in names or len(set(names)) < len(names):
+        return dict(enumerate(objs))
+    return dict(zip(names, objs))
+
+
 def list_xr_names(obj, data_vars=True, coords=True, dims=True):
     """List the data vars, coords and dims names of a xarray dataset or data array
 

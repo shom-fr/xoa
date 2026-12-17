@@ -61,14 +61,6 @@ WAVENUMBER_UNITS = {"cpkm": 1000.0, "cpm": 1.0}
 STEP_RTOL = 0.01
 
 
-def _get_dim(obj, dim, getter, what):
-    """`dim`, or the dimension that `getter` finds, like :func:`xoa.coords.get_tdim`"""
-    dim = dim if dim is not None else getter(obj, errors="ignore")
-    if dim is None:
-        raise exceptions.XoaError(f"Cannot infer the {what} dimension: please specify it")
-    return dim
-
-
 def get_sampling_step(coord, units=None):
     """Regular sampling step of a 1D coordinate, and the units of its frequencies
 
@@ -262,7 +254,8 @@ def frequency_spectrum(
         spec = frequency_spectrum(temp, nperseg="15D")
         float(spec.frequency[spec.argmax("frequency")])  # M2 in cycles per day
     """
-    dim = _get_dim(obj, dim, xcoords.get_tdim, "time")
+    if dim is None:
+        dim = xcoords.get_tdim(obj, errors="raise")
     if dim not in obj.coords:
         raise exceptions.XoaError(f"The dimension {dim} has no coordinate")
     step, units = get_sampling_step(obj[dim], units)
@@ -389,8 +382,10 @@ def wavenumber_spectrum(
     """
     if units not in WAVENUMBER_UNITS:
         raise ValueError(f"Invalid wavenumber units {units!r}: {list(WAVENUMBER_UNITS)}")
-    xdim = _get_dim(obj, xdim, xcoords.get_xdim, "x")
-    ydim = _get_dim(obj, ydim, xcoords.get_ydim, "y")
+    if xdim is None:
+        xdim = xcoords.get_xdim(obj, errors="raise")
+    if ydim is None:
+        ydim = xcoords.get_ydim(obj, errors="raise")
     dx, dy = _get_grid_steps(obj, xdim, ydim, dx, dy, units)
     ny, nx = obj.sizes[ydim] - bool(prewhiten), obj.sizes[xdim] - bool(prewhiten)
     if ny < 2 or nx < 2:
