@@ -204,3 +204,19 @@ def test_combine_fingerprints():
     assert combined != misc.combine_fingerprints(b, a)
     assert combined != misc.combine_fingerprints(a, a)
     assert combined != a
+
+
+def test_as_labelled_dict():
+    import xarray as xr
+
+    model = xr.DataArray([1.0], name="model")
+    obs = xr.DataArray([2.0], name="obs")
+    assert misc.as_labelled_dict(model) == {"model": model}
+    assert list(misc.as_labelled_dict([model, obs])) == ["model", "obs"]
+    labelled = {"Model": model, "Obs": obs}
+    out = misc.as_labelled_dict(labelled)
+    assert out == labelled and out is not labelled
+    # None is lost: missing or duplicated names give positions
+    assert list(misc.as_labelled_dict([model, model])) == [0, 1]
+    assert list(misc.as_labelled_dict([model, obs.rename(None)])) == [0, 1]
+    assert list(misc.as_labelled_dict(iter([model.to_dataset()]))) == [0]

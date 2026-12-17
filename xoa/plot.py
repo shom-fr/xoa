@@ -36,6 +36,7 @@ from . import dyn, exceptions
 from . import geo as xgeo
 from . import meta as xmeta
 from . import misc as xmisc
+from . import spectral as xspectral
 from .core import grid as cgrid
 from .core import plot as cplot
 from .core import stats as cstats
@@ -1959,6 +1960,374 @@ def plot_taylor(
 
 _ROSE_DIRECTIONS = ["wfdir", "wtdir", "wdir", "th1p", "dp"]
 _ROSE_V = ["vgeo", "vy", "v", "vsurf", "vbt", "vbc", "vgeos", "v10m", "vy10m", "vair"]
+
+
+# %% spectra
+
+
+def _get_psd_label_(da):
+    """Label of a power spectral density, like ``Power spectral density [°C² / cpd]``
+
+    The units of :func:`xoa.spectral.get_psd_units` are written with a slash rather
+    than with a superscript minus, which many fonts lack.
+    """
+    label = "Power spectral density"
+    units = da.attrs.get("units")
+    if not units:
+        return label
+    match = re.match(r"^(\(.+\)|\S+)2(?: (\S+)-1| / \((.+)\))?$", units)
+    if not match:
+        return f"{label} [{_get_pretty_units_(units)}]"
+    data_units, spectral_units = match.group(1), match.group(2) or match.group(3)
+    data_units = data_units[1:-1] if data_units.startswith("(") else data_units
+    pretty = _get_pretty_units_(data_units)
+    if "⁻" in pretty or " " in pretty:
+        pretty = f"({data_units})"
+    return f"{label} [{pretty}²" + (f" / {spectral_units}]" if spectral_units else "]")
+
+
+def _squeeze_spectrum_(da, dim):
+    """Drop the dimensions of size 1 other than `dim`, like the spectral or band one"""
+    return da.squeeze([d for d in da.dims if d != dim and da.sizes[d] == 1], drop=True)
+
+
+def _inverse_(x):
+    with np.errstate(divide="ignore"):
+        return 1.0 / np.asarray(x, dtype="d")
+
+
+def add_spectral_slopes(ax, slopes, k=None, anchor=None, color="0.4", fontsize=8, **kwargs):
+    """Add reference power laws ``k**slope`` to a log-log plot of spectra
+
+    Parameters
+    ----------
+    ax: matplotlib.axes.Axes
+    slopes: list of float, dict
+        Slopes, or a dict of labels to slopes, like ``{"SQG": -11 / 3, "QG": -5}``.
+    k: tuple of float, None
+        Range of the lines, which defaults to the middle third of the axis in log space.
+    anchor: tuple of float, None
+        Point ``(k, psd)`` that all lines go through, which defaults to the start of the
+        range at the bottom fifth of the axis in log space.
+    color: color
+    fontsize: float
+    kwargs: dict
+        Extra parameters are passed to :meth:`matplotlib.axes.Axes.plot`.
+
+    Return
+    ------
+    list of matplotlib.lines.Line2D
+    """
+    if not isinstance(slopes, dict):
+        slopes = {format_power_law(slope, math=True): slope for slope in slopes}
+    xlim = np.log10(ax.get_xlim())
+    ylim = np.log10(ax.get_ylim())
+    if k is None:
+        k = 10 ** (xlim[0] + np.ptp(xlim) / 3), 10 ** (xlim[0] + 2 * np.ptp(xlim) / 3)
+    if anchor is None:
+        anchor = k[0], 10 ** (ylim[0] + 0.8 * np.ptp(ylim))
+    kwargs.setdefault("ls", "--")
+    kwargs.setdefault("lw", 1)
+    kk = np.geomspace(*k, 20)
+    lines = []
+    for label, slope in slopes.items():
+        yy = anchor[1] * (kk / anchor[0]) ** slope
+        lines.extend(ax.plot(kk, yy, color=color, **kwargs))
+        ax.text(kk[-1], yy[-1], f" {label}", color=color, fontsize=fontsize, va="center")
+    ax.set_xlim(10**xlim)
+    ax.set_ylim(10**ylim)
+    return lines
+
+
+def format_power_law(slope, var="k", max_denominator=6, math=False):
+    """Format a power law like ``k⁻¹¹ᐟ³``, for legends and titles
+
+    Parameters
+    ----------
+    slope: float
+        Exponent, approximated by a fraction.
+    var: str
+        Variable, like ``"k"`` for wavenumbers or ``"ω"`` for frequencies.
+    max_denominator: int
+        Maximal denominator of the fraction.
+    math: bool
+        Use the mathtext of matplotlib, like ``$k^{-11/3}$``, rather than unicode
+        superscripts, whose minus sign many fonts lack.
+
+    Return
+    ------
+    str
+
+    Example
+    -------
+    .. ipython:: python
+
+        @suppress
+        from xoa.plot import format_power_law
+        format_power_law(-11 / 3)
+        format_power_law(-2, var="ω")
+        format_power_law(-5, math=True)
+    """
+    from fractions import Fraction
+
+    frac = Fraction(slope).limit_denominator(max_denominator)
+    text = str(frac.numerator) if frac.denominator == 1 else f"{frac.numerator}/{frac.denominator}"
+    if math:
+        return f"${var}^{{{text}}}$"
+    sup = str.maketrans("-0123456789/", "⁻⁰¹²³⁴⁵⁶⁷⁸⁹ᐟ")
+    return var + text.translate(sup)
+
+
+def add_spectral_bands(ax, bands, colors=None, alpha=0.12, fontsize=8):
+    """Shade bands of frequencies or wavenumbers and label them at the top of the axes
+
+    The bands outside the horizontal axis are skipped.
+
+    Parameters
+    ----------
+    ax: matplotlib.axes.Axes
+    bands: dict, xarray.DataArray, xarray.Dataset
+        Bands as a dict of names to ``(kmin, kmax)``, None meaning the axis limit,
+        like those of :func:`xoa.spectral.band_variance`, or the variances of
+        :func:`xoa.spectral.band_variance` themselves, see :func:`xoa.spectral.get_bands`.
+    colors: list of color, None
+        Colors of the bands, which default to the color cycle.
+    alpha: float
+    fontsize: float
+
+    Return
+    ------
+    list of matplotlib.patches.Polygon
+    """
+    if isinstance(bands, (xr.DataArray, xr.Dataset)):
+        bands = xspectral.get_bands(bands)
+    xlim = ax.get_xlim()
+    log_range = np.log10(xlim[1] / xlim[0])
+    colors = colors or plt.rcParams["axes.prop_cycle"].by_key()["color"]
+    patches = []
+    row = 0
+    for i, (name, (lo, hi)) in enumerate(bands.items()):
+        lo = xlim[0] if lo is None else lo
+        hi = xlim[1] if hi is None else hi
+        if hi <= xlim[0] or lo >= xlim[1]:
+            continue  # outside the axis
+        color = colors[i % len(colors)]
+        patches.append(ax.axvspan(lo, hi, color=color, alpha=alpha, lw=0, zorder=0))
+        # Stagger the labels of narrow bands on two rows so that they do not overlap
+        narrow = np.log10(min(hi, xlim[1]) / max(lo, xlim[0])) < 0.15 * log_range
+        row = 1 - row if narrow else 0
+        ax.text(
+            np.sqrt(max(lo, xlim[0]) * min(hi, xlim[1])),
+            0.98 - 0.07 * row,
+            name,
+            transform=ax.get_xaxis_transform(),
+            ha="center",
+            va="top",
+            fontsize=fontsize,
+            color=color,
+        )
+    ax.set_xlim(xlim)
+    return patches
+
+
+def plot_spectrum(
+    spec,
+    ax=None,
+    dim=None,
+    slopes=None,
+    slopes_kwargs=None,
+    bands=None,
+    inverse_axis=True,
+    legend=True,
+    **kwargs,
+):
+    """Plot one or several spectra in log-log space
+
+    Parameters
+    ----------
+    spec: xarray.DataArray, list, dict
+        1D spectrum, like those of :func:`xoa.spectral.frequency_spectrum` and
+        :func:`xoa.spectral.wavenumber_spectrum`, or a list or dict of labels to spectra
+        to compare them, like a model and observations. Average them first over the other
+        dimensions, like time: only the dimensions of size 1 are dropped.
+        The spectra of a list are labelled by their names, see
+        :func:`xoa.misc.as_labelled_dict`: use a dict to choose the labels.
+    ax: matplotlib.axes.Axes, None
+    dim: str, None
+        Spectral dimension, ``wavenumber`` or ``frequency`` by default.
+    slopes: list of float, dict, None
+        Reference power laws, see :func:`add_spectral_slopes`.
+    slopes_kwargs: dict, None
+        Passed to :func:`add_spectral_slopes`.
+    bands: dict, xarray.DataArray, xarray.Dataset, None
+        Bands to shade, see :func:`add_spectral_bands`.
+    inverse_axis: bool
+        Add a top axis of the wavelengths or periods.
+    legend: bool
+        Add a legend when there are several spectra.
+    kwargs: dict
+        Extra parameters are passed to :meth:`matplotlib.axes.Axes.loglog`.
+
+    Return
+    ------
+    matplotlib.axes.Axes
+
+    Example
+    -------
+    .. code-block:: python
+
+        spec_model = wavenumber_spectrum(ds_model.ssh).mean("time")
+        spec_alti = wavenumber_spectrum(ds_alti.adt).mean("time")
+        plot_spectrum(
+            {"Model": spec_model, "Altimetry": spec_alti},
+            slopes=[-5, -11 / 3],
+            bands={"meso": (1 / 300, 1 / 70)},
+        )
+
+    See also
+    --------
+    plot_spectrum_2d
+    plot_band_variance
+    xoa.spectral.wavenumber_spectrum
+    xoa.spectral.frequency_spectrum
+    """
+    spectra = xmisc.as_labelled_dict(spec)
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 4.5), constrained_layout=True)
+    first = None
+    for label, da in spectra.items():
+        sdim = xspectral.get_spectral_dim(da, dim)
+        da = _squeeze_spectrum_(da, sdim)
+        if da.ndim != 1:
+            raise exceptions.XoaError(
+                f"The spectrum must be 1D: reduce its dimensions {[d for d in da.dims if d != sdim]}"
+            )
+        k = da[sdim]
+        valid = (k.values > 0) & np.isfinite(da.values) & (da.values > 0)
+        ax.loglog(k.values[valid], da.values[valid], label=label, **kwargs)
+        first = first if first is not None else (da, k)
+
+    if first is not None:
+        da, k = first
+        ax.set_xlabel(get_label(k))
+        ax.set_ylabel(_get_psd_label_(da))
+        if inverse_axis:
+            inv_name = "wavelength" if "wavenumber" in k.name else "period"
+            sec = ax.secondary_xaxis("top", functions=(_inverse_, _inverse_))
+            units = da[inv_name].attrs.get("units") if inv_name in da.coords else None
+            sec.set_xlabel(f"{inv_name.capitalize()}" + (f" [{units}]" if units else ""))
+    ax.grid(True, which="major", alpha=0.3)
+    if slopes:
+        add_spectral_slopes(ax, slopes, **(slopes_kwargs or {}))
+    if bands is not None:
+        add_spectral_bands(ax, bands)
+    if legend and len(spectra) > 1:
+        ax.legend()
+    return ax
+
+
+def plot_spectrum_2d(
+    spec, ax=None, cmap="viridis", vmin=None, vmax=None, add_colorbar=True, **kwargs
+):
+    """Plot a 2D wavenumber spectrum with a logarithmic color scale
+
+    Parameters
+    ----------
+    spec: xarray.DataArray
+        2D spectrum of :func:`xoa.spectral.wavenumber_spectrum` with ``isotropic=False``,
+        averaged over its other dimensions, like time.
+    ax: matplotlib.axes.Axes, None
+    cmap: str, matplotlib.colors.Colormap
+    vmin, vmax: float, None
+        Limits of the color scale, which default to 6 decades below the maximum.
+    add_colorbar: bool
+    kwargs: dict
+        Extra parameters are passed to :meth:`matplotlib.axes.Axes.pcolormesh`.
+
+    Return
+    ------
+    matplotlib.collections.QuadMesh
+    """
+    if spec.ndim != 2:
+        raise exceptions.XoaError("The 2D spectrum must have only two dimensions")
+    ydim, xdim = spec.dims
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 5), constrained_layout=True)
+    data = spec.where(spec > 0)
+    vmax = float(data.max()) if vmax is None else vmax
+    vmin = vmax * 1e-6 if vmin is None else vmin
+    mappable = ax.pcolormesh(
+        spec[xdim].values,
+        spec[ydim].values,
+        data.values,
+        cmap=cmap,
+        norm=mcolors.LogNorm(vmin, vmax),
+        shading="nearest",
+        **kwargs,
+    )
+    ax.set_xlabel(get_label(spec[xdim]))
+    ax.set_ylabel(get_label(spec[ydim]))
+    ax.set_aspect("equal")
+    if add_colorbar:
+        _add_colorbar_(mappable, ax, label=_get_psd_label_(spec))
+    return mappable
+
+
+def plot_band_variance(var, ax=None, ref=None, band_dim="band", log=False, legend=True, **kwargs):
+    """Compare the variance of datasets in bands of scales, as grouped bars
+
+    Parameters
+    ----------
+    var: xarray.DataArray, list, dict
+        Variances of :func:`xoa.spectral.band_variance`, 1D along `band_dim`, or a list or
+        dict of labels to them, see :func:`xoa.misc.as_labelled_dict`.
+        The other dimensions of size 1 are dropped.
+    ax: matplotlib.axes.Axes, None
+    ref: str, None
+        Label of the reference: the bars are then the ratios to it, with a line at 1.
+    band_dim: str
+    log: bool
+        Logarithmic vertical axis.
+    legend: bool
+    kwargs: dict
+        Extra parameters are passed to :meth:`matplotlib.axes.Axes.bar`.
+
+    Return
+    ------
+    matplotlib.axes.Axes
+    """
+    variances = {
+        label: _squeeze_spectrum_(da, band_dim) for label, da in xmisc.as_labelled_dict(var).items()
+    }
+    if ref is not None:
+        if ref not in variances:
+            raise exceptions.XoaError(f"Unknown reference: {ref!r}")
+        variances = {label: da / variances[ref] for label, da in variances.items() if label != ref}
+    if ax is None:
+        _, ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
+    names = None
+    width = 0.8 / max(len(variances), 1)
+    for i, (label, da) in enumerate(variances.items()):
+        if da.dims != (band_dim,):
+            raise exceptions.XoaError(f"The variances must be 1D along {band_dim}")
+        names = [str(name) for name in da[band_dim].values]
+        xx = np.arange(len(names)) + (i - (len(variances) - 1) / 2) * width
+        ax.bar(xx, da.values, width=width, label=label, **kwargs)
+    if names is not None:
+        ax.set_xticks(np.arange(len(names)), names)
+    if ref is not None:
+        ax.axhline(1, color="k", lw=0.8)
+        ax.set_ylabel(f"Variance ratio to {ref}")
+    else:
+        first = next(iter(variances.values()))
+        units = first.attrs.get("units")
+        ax.set_ylabel("Variance" + (f" [{_get_pretty_units_(units)}]" if units else ""))
+    if log:
+        ax.set_yscale("log")
+    ax.grid(True, axis="y", alpha=0.3)
+    if legend and len(variances) > 1:
+        ax.legend()
+    return ax
 
 
 def _is_cartesian_(da):
