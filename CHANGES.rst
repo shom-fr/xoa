@@ -36,6 +36,7 @@ New features
 Bug fixes
 ---------
 - Use the satellites of Foreman (1977): the nodal factors of K2, K1, O1 and Mf were wrong by up to 6%.
+- The searches of :mod:`xoa.meta`, like :func:`xoa.coords.get_lon`, no longer depend on the hash seed of Python and prefer the coordinates with more dimensions: a scalar longitude or latitude, like ``nav_lon_1point`` of CROCO, could be found instead of the 2D one and break :func:`xoa.plot.plot_field`.
 
 2026.11.0
 =========

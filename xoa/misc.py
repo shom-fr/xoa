@@ -866,20 +866,20 @@ def list_xr_names(obj, data_vars=True, coords=True, dims=True):
 
     Returns
     -------
-    set(str)
+    list(str)
+        Names without duplicates, in a reproducible order: data vars, coordinates, then dims
     """
-    out = set()
+    out = []
     if data_vars and hasattr(obj, "data_vars"):
-        out = out.union(list(obj))
+        out.extend(obj)
     if coords:
-        cnames = set(obj.coords)
-        for cname in cnames:  # multiindexes
-            if cname in obj.indexes and hasattr(obj.indexes[cname], "names"):
-                cnames = cnames.union(obj.indexes[cname].names)
-        out = out.union(cnames)
+        for cname in obj.coords:
+            out.append(cname)
+            if cname in obj.indexes and hasattr(obj.indexes[cname], "names"):  # multiindexes
+                out.extend(obj.indexes[cname].names)
     if dims:
-        out = out.union(obj.dims)
-    return out
+        out.extend(obj.dims)
+    return list(dict.fromkeys(name for name in out if name is not None))
 
 
 def get_array_fingerprint(*arrays):

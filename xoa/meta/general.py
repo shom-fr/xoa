@@ -1153,8 +1153,8 @@ class MetaSpecs(categories._MetaBase_):
         """
         rename_args = {}
         names = self._list_xr_names_(obj)
-        if hasattr(obj, "name"):
-            names = names.union({obj.name})
+        if hasattr(obj, "name") and obj.name not in names:
+            names.append(obj.name)
         for name in names:
             if name not in rename_args:
                 root_name, old_loc = self.sglocator.parse_attr("name", name)

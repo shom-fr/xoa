@@ -908,3 +908,16 @@ class TestIntegration:
 
         loc = specs.sglocator.get_loc_from_da(temp_t)
         assert loc == "t"
+
+
+def test_meta_search_prefers_coords_with_more_dims():
+    lon2d = np.ones((2, 3))
+    da = xr.DataArray(
+        lon2d,
+        dims=("y", "x"),
+        coords={
+            "nav_lon_1point": ((), 3.0, {"standard_name": "longitude"}),
+            "nav_lon_rho": (("y", "x"), lon2d, {"standard_name": "longitude"}),
+        },
+    )
+    assert xoa.coords.get_lon(da).name == "nav_lon_rho"

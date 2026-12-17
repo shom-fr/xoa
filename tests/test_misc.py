@@ -204,3 +204,13 @@ def test_combine_fingerprints():
     assert combined != misc.combine_fingerprints(b, a)
     assert combined != misc.combine_fingerprints(a, a)
     assert combined != a
+
+
+def test_misc_list_xr_names_ordered():
+    import xarray as xr
+
+    ds = xr.Dataset(
+        {"b": ("x", [1, 2]), "a": ("x", [3, 4])}, coords={"z": 0, "x": [0, 1], "y": ("x", [5, 6])}
+    )
+    assert misc.list_xr_names(ds) == ["b", "a", "z", "x", "y"]
+    assert misc.list_xr_names(ds.a, dims=False) == ["z", "x", "y"]

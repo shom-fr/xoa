@@ -267,9 +267,12 @@ class _MetaCatSpecs_(_MetaBase_):
                         "with parameter must one or a list of: coords, data_vars"
                     )
 
-        return self._list_xr_names_(
+        names = self._list_xr_names_(
             obj, dims=False, coords="coords" in within, data_vars="data_vars" in within
         )
+
+        # Arrays with more dimensions first, like 2D longitudes before scalar ones
+        return sorted(names, key=lambda name: -obj[name].ndim)
 
     def _build_match_specs_(self, meta_name, errors):
         """Build match specifications for search.
